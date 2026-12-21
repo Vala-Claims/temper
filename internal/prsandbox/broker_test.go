@@ -94,3 +94,22 @@ func TestWorkerTools(t *testing.T) {
 		t.Fatalf("remediate tools = %q", got)
 	}
 }
+
+func TestOMPArgsBoundAndAutoApprove(t *testing.T) {
+	args := ompArgs("remediate", "demo-model", "PROMPT")
+	if args[len(args)-1] != "PROMPT" {
+		t.Fatalf("prompt must be last: %v", args)
+	}
+	has := map[string]bool{}
+	for i, a := range args {
+		if a == "--auto-approve" {
+			has[a] = true
+		}
+		if a == "--max-time" && i+1 < len(args) && args[i+1] == workerMaxTime {
+			has["--max-time"] = true
+		}
+	}
+	if !has["--auto-approve"] || !has["--max-time"] {
+		t.Fatalf("missing worker bounds/flags: %v", args)
+	}
+}
