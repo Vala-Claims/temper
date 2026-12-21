@@ -1,0 +1,73 @@
+:root {
+  --void: #0a0a0a;
+  --bezel: #111;
+  --panel: #0a0a0a;
+  --line: #404040;
+  --paper: #e5e5e5;
+  --dim: #737373;
+  --ink: #a3a3a3;
+  --bright: #e5e5e5;
+  --muted: #404040;
+  --amber: #e8b44a;
+  --alert: #e85a42;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --display: "Big Shoulders Display", "Arial Narrow", Impact, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--void);
+  color: var(--paper);
+  font-family: var(--mono);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  background-image: linear-gradient(180deg, #171717 0%, var(--void) 45%);
+}
+
+a {
+  color: var(--paper);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  color: var(--ink);
+}
+
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+::selection {
+  background: #404040;
+  color: var(--paper);
+}
+
+.skip {
+  position: absolute;
+  left: 12px;
+  top: -40px;
+  z-index: 20;
+  padding: 6px 10px;
+  background: var(--paper);
+  color: var(--void);
+  font-size: 12px;
+}
+
+.skip:focus {
+  top: 12px;
+}

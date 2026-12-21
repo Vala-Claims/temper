@@ -1,0 +1,158 @@
+name: Dashboard Release
+
+on:
+  push:
+    tags:
+      - 'dashboard-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Sign, Notarize, and Release
+    runs-on: macos-26  # Apple Silicon runner
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.6'
+
+      - name: Import Code Signing Certificate
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+        run: |
+          # Ephemeral keychain: random password, never a repo secret, deleted
+          # at the end of the run whether or not the build succeeds.
+          KEYCHAIN_PASSWORD=$(uuidgen)
+          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          CERTIFICATE_PATH=$RUNNER_TEMP/certificate.p12
+          echo "$CERTIFICATE_BASE64" | base64 --decode -o "$CERTIFICATE_PATH"
+          SIZE=$(stat -f%z "$CERTIFICATE_PATH")
+          if [ "$SIZE" -lt 100 ]; then
+            echo "::error::Decoded certificate is ${SIZE} bytes; APPLE_DEVELOPER_ID_CERT_BASE64 is empty or truncated"
+            exit 1
+          fi
+          echo "Decoded certificate: ${SIZE} bytes"
+
+          if ! security import "$CERTIFICATE_PATH" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"; then
+            echo "::error::security import failed; check APPLE_DEVELOPER_ID_CERT_PASSWORD matches the .p12 passphrase"
+            exit 1
+          fi
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          # Fail fast if the identity is not actually visible to codesign.
+          if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -q "Developer ID Application"; then
+            echo "::error::Developer ID Application identity not found in ephemeral keychain; the .p12 may not contain the private key"
+            security find-identity -v -p codesigning "$KEYCHAIN_PATH" || true
+            exit 1
+          fi
+          echo "Developer ID identity confirmed in keychain"
+
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
+      - name: Generate project with XcodeGen
+        run: |
+          brew install xcodegen
+          cd desktop
+          xcodegen generate
+
+      - name: Build and Sign App
+        env:
+          CODE_SIGN_IDENTITY: "Developer ID Application: James Campbell (529AKJCKRC)"
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#dashboard-v}"
+          cd desktop
+
+          xcodebuild -project TemperDashboard.xcodeproj \
+            -scheme TemperDashboard \
+            -configuration Release \
+            -archivePath ../build/TemperDashboard.xcarchive \
+            archive \
+            CODE_SIGN_IDENTITY="$CODE_SIGN_IDENTITY" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+
+          cd ..
+          mkdir -p build dist
+          cp -R "build/TemperDashboard.xcarchive/Products/Applications/Temper.app" "build/Temper.app"
+
+          # Verify Developer ID signature landed before notarizing.
+          codesign --verify --deep --strict --verbose=2 "build/Temper.app"
+          spctl -a -vv "build/Temper.app" 2>&1 | tee /tmp/spctl-before.txt || true
+
+      - name: Notarize App
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID_APP_PASSWORD: ${{ secrets.APPLE_ID_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          APP_PATH="build/Temper.app"
+          ditto -c -k --keepParent "$APP_PATH" build/app.zip
+
+          xcrun notarytool submit build/app.zip \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_ID_APP_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+
+          xcrun stapler staple "$APP_PATH"
+          spctl -a -vv -t exec "$APP_PATH"
+
+      - name: Create DMG
+        env:
+          CODE_SIGN_IDENTITY: "Developer ID Application: James Campbell (529AKJCKRC)"
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID_APP_PASSWORD: ${{ secrets.APPLE_ID_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#dashboard-v}"
+          DMG_NAME="TemperDashboard-${VERSION}.dmg"
+
+          hdiutil create -volname "Temper" \
+            -srcfolder "build/Temper.app" \
+            -ov \
+            -format UDZO \
+            "dist/${DMG_NAME}"
+
+          codesign --force --sign "$CODE_SIGN_IDENTITY" "dist/${DMG_NAME}"
+
+          xcrun notarytool submit "dist/${DMG_NAME}" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_ID_APP_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+
+          xcrun stapler staple "dist/${DMG_NAME}"
+          shasum -a 256 "dist/${DMG_NAME}" > "dist/${DMG_NAME}.sha256"
+
+          echo "DMG_NAME=${DMG_NAME}" >> "$GITHUB_ENV"
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.dmg
+            dist/*.sha256
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cleanup Keychain
+        if: always()
+        run: |
+          security delete-keychain "$KEYCHAIN_PATH" || true

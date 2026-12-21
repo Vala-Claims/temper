@@ -1,0 +1,15 @@
+[Unit]
+Description=Temper read-only GitHub PR watch
+
+[Service]
+Type=simple
+UMask=0077
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TEMPER_PR_REPO=example/project
+Environment=TEMPER_PR_INTERVAL=2m
+ExecStart=%h/.local/bin/temper vcto watch-prs --repo ${TEMPER_PR_REPO} --interval ${TEMPER_PR_INTERVAL} --state %h/.config/temper/vcto/pr-watch.json
+Restart=on-failure
+RestartSec=1min
+
+[Install]
+WantedBy=default.target

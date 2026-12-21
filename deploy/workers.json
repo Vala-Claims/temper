@@ -1,0 +1,74 @@
+{
+  "workers": [
+    {
+      "id": "runner-omp",
+      "identity": "runner-omp",
+      "agent": "omp",
+      "provider": "spark",
+      "hermes_quota_key": "omp",
+      "repos": ["example/project", "Vala-Claims/temper"],
+      "roles": ["build", "review"],
+      "health": "ready",
+      "observed_at": "2026-12-17T01:40:00Z",
+      "valid_for_seconds": 86400,
+      "capacity": 2,
+      "active": 0
+    },
+    {
+      "id": "runner-opencode",
+      "identity": "runner-opencode",
+      "agent": "opencode",
+      "provider": "opencode",
+      "hermes_quota_key": "opencode",
+      "repos": ["example/project", "Vala-Claims/temper"],
+      "roles": ["build", "review"],
+      "health": "ready",
+      "observed_at": "2026-12-17T01:40:00Z",
+      "valid_for_seconds": 86400,
+      "capacity": 2,
+      "active": 0
+    },
+    {
+      "id": "runner-cursor",
+      "identity": "runner-cursor",
+      "agent": "cursor",
+      "provider": "cursor",
+      "hermes_quota_key": "cursor",
+      "repos": ["example/project", "Vala-Claims/temper"],
+      "roles": ["build", "review"],
+      "health": "ready",
+      "observed_at": "2026-12-17T01:40:00Z",
+      "valid_for_seconds": 86400,
+      "capacity": 1,
+      "active": 0
+    },
+    {
+      "id": "runner-Muse",
+      "identity": "runner-Muse",
+      "agent": "claude-code",
+      "provider": "anthropic",
+      "hermes_quota_key": "anthropic",
+      "repos": ["example/project", "Vala-Claims/temper"],
+      "roles": ["build", "review"],
+      "health": "ready",
+      "observed_at": "2026-12-17T01:40:00Z",
+      "valid_for_seconds": 86400,
+      "capacity": 1,
+      "active": 0
+    },
+    {
+      "id": "runner-codex",
+      "identity": "runner-codex",
+      "agent": "codex",
+      "provider": "openai",
+      "hermes_quota_key": "openai-codex",
+      "repos": ["example/project", "Vala-Claims/temper"],
+      "roles": ["build", "review"],
+      "health": "ready",
+      "observed_at": "2026-12-17T01:40:00Z",
+      "valid_for_seconds": 86400,
+      "capacity": 1,
+      "active": 0
+    }
+  ]
+}

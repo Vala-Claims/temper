@@ -1,0 +1,219 @@
+---
+import Base from "../layouts/Base.astro";
+---
+
+<Base
+  title="Hosted Temper — coming soon"
+  description="Hosted Temper: we run the agentic software factory for you. Plug in your repos, approve work from a dashboard, and never write a config file or keep a machine alive. Coming soon — join the waitlist."
+>
+  <header class="top">
+    <a class="brand" href="https://temper.baby">
+      <img src="/logo.png" alt="Temper" width="40" height="40" />
+      <span>TEMPER</span>
+    </a>
+    <nav>
+      <a href="https://github.com/Vala-Claims/temper">github</a>
+      <a href="/">home</a>
+    </nav>
+  </header>
+
+  <main>
+    <p class="soon">coming soon</p>
+    <h1>Hosted Temper</h1>
+    <p class="deck">
+      Using Temper for commercial work? Hosted Temper is Vala's upcoming paid service
+      for teams that want automated pull request reviews without running their own infrastructure.
+    </p>
+    <p class="deck">
+      With hosted Temper, you plug in your repositories and that's it. We run the
+      watcher, the workers, the sandboxes, and the ledger for you — the same
+      opt-in gates, the same audit trail, the same rule that humans hold every lever.
+      No CLI, no YAML, no box under the stairs.
+    </p>
+
+    <section class="manual">
+      <h2>what you get</h2>
+      <dl>
+        {[
+          ["repos in, reviews out", "connect a GitHub repository and the watcher starts lining up work"],
+          ["no config to write", "routes, worker limits, and approvals live in a dashboard — every stage still off by default"],
+          ["the full gate chain", "independent review, sandboxed fixes, verified re-checks, evidence-gated merges"],
+          ["your levers, kept", "publishing, pushing, and merging always wait for your approval"],
+        ].map(([cmd, note]) => (
+          <div class="cmd">
+            <dt><code>{cmd}</code></dt>
+            <dd>{note}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <h2>waitlist</h2>
+      <p class="deck">
+        We're onboarding a small first cohort. Email{" "}
+        <a href="mailto:james@valaclaims.com?subject=Hosted%20Temper%20waitlist">
+          james@valaclaims.com
+        </a>{" "}
+        with the subject "Hosted Temper waitlist" and tell us which repositories you'd
+        connect first.
+      </p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>
+      For <a href="https://polyformproject.org/licenses/noncommercial/1.0.0">noncommercial use</a>,
+      you can <a href="/#manual">self-host Temper for free</a>.
+      Need to run it commercially on your own infrastructure?{" "}
+      <a href="mailto:james@valaclaims.com?subject=Temper%20commercial%20licensing">Ask about licensing</a>.
+    </p>
+  </footer>
+</Base>
+
+<style>
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 28px 20px 18px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--paper);
+    text-decoration: none;
+  }
+
+  .brand img {
+    display: block;
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--line);
+  }
+
+  .brand span {
+    font-family: var(--display);
+    font-weight: 800;
+    font-size: clamp(22px, 4.4vw, 32px);
+    letter-spacing: 0.12em;
+    line-height: 1;
+    color: var(--paper);
+  }
+
+  nav {
+    display: flex;
+    gap: 18px;
+    font-size: 13px;
+  }
+
+  nav a {
+    color: var(--dim);
+    text-decoration: none;
+  }
+
+  nav a:hover {
+    color: var(--paper);
+  }
+
+  main {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 24px 20px 48px;
+  }
+
+  .soon {
+    margin: 0;
+    display: inline-block;
+    padding: 4px 10px;
+    border: 1px solid var(--amber);
+    color: var(--amber);
+    font-size: 12px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+
+  h1 {
+    margin: 20px 0 0;
+    color: var(--paper);
+    font-size: clamp(24px, 4vw, 34px);
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+
+  .deck {
+    margin: 14px 0 0;
+    color: var(--dim);
+    font-size: 14px;
+    max-width: 62ch;
+    line-height: 1.6;
+  }
+
+  .deck a {
+    color: var(--paper);
+  }
+
+  .manual {
+    margin-top: 36px;
+  }
+
+  h2 {
+    margin: 28px 0 10px;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: lowercase;
+    color: var(--dim);
+  }
+
+  dl {
+    margin: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .cmd {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  dt {
+    margin: 0;
+  }
+
+  dt code {
+    font-family: inherit;
+    font-size: 13px;
+    color: var(--paper);
+  }
+
+  dd {
+    margin: 0;
+    color: var(--dim);
+    font-size: 13px;
+  }
+
+  .foot {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 0 20px 48px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+
+  .foot p {
+    margin: 0 0 10px;
+  }
+
+  @media (max-width: 640px) {
+    .cmd {
+      grid-template-columns: 1fr;
+      gap: 4px;
+    }
+  }
+</style>

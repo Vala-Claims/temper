@@ -1,0 +1,48 @@
+# GoReleaser config for temper.
+#
+# Tag a release with `git tag vX.Y.Z && git push origin vX.Y.Z`.
+# Pushing the tag fires release.yml, which builds the four platform
+# tarballs, creates the GitHub release, and bumps the homebrew-tap
+# formula. Requires a TAP_TOKEN repository secret: a fine-grained PAT
+# with Contents read/write on james-see/homebrew-tap.
+version: 2
+
+project_name: temper
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: temper
+    main: ./cmd/temper
+    binary: temper
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+
+archives:
+  - id: temper
+    name_template: "temper_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  draft: false
+
+brews:
+  - name: temper
+    skip_upload: false
+    repository:
+      owner: james-see
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.TAP_TOKEN }}"
+    directory: Formula
+    homepage: https://temper.baby
+    description: Adaptive control plane for coding agents
+    license: PolyForm-Noncommercial-1.0.0
+    test: |
+      system "#{bin}/temper", "version"

@@ -1,0 +1,20 @@
+{
+  "sources": {
+    "github_observed_at": "2026-11-18T01:59:00Z",
+    "linear_observed_at": "2026-11-18T02:00:00Z"
+  },
+  "pull_requests": [
+    {"repo":"demo/web","number":17,"title":"Adjust list layout","state":"draft"},
+    {"repo":"demo/api","number":17,"title":"Update report filters","state":"open"},
+    {"repo":"Demo/API","number":17,"title":"Update report filters","state":"open"},
+    {"repo":"demo/api","number":18,"title":"Add status label","state":"merged"}
+  ],
+  "issues": [
+    {"id":"ticket-reopened","title":"Validate empty search","state":"in_progress","state_changed_at":"2026-11-18T00:45:00Z"},
+    {"id":"ticket-done","title":"Add status label","state":"done","state_changed_at":"2026-11-18T02:00:00Z"},
+    {"id":"ticket-done","title":"Add status label","state":"done","state_changed_at":"2026-11-18T03:00:00+01:00"},
+    {"id":"ticket-reopened","title":"Validate empty search","state":"done","state_changed_at":"2026-11-17T15:00:00Z"},
+    {"id":"ticket-review","title":"Update report filters","state":"in_review","state_changed_at":"2026-11-17T21:00:00Z"},
+    {"id":"ticket-boundary","title":"Update notification copy","state":"done","state_changed_at":"2026-11-17T02:00:00Z"}
+  ]
+}

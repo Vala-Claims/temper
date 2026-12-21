@@ -1,0 +1,8 @@
+[Unit]
+Description=Temper triage sweep (hourly, DGX Spark enricher)
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=12min
+ExecStart=%h/.local/bin/temper vcto triage sweep --profile work --config %h/.config/temper/temper.yaml --db %h/.config/temper/vcto/vcto.db

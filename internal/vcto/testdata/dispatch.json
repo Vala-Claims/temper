@@ -1,0 +1,10 @@
+{
+  "request": {"repo":"demo/api","role":"build"},
+  "workers": [
+    {"id":"cursor","identity":"cursor-builder","agent":"cursor","provider":"cursor","repos":["demo/api"],"roles":["build"],"health":"ready","observed_at":"2026-11-18T02:00:00Z","valid_for_seconds":300,"capacity":2,"active":0,"quotas":[{"remaining_percent":80,"resets_at":"2026-11-18T04:00:00Z"},{"remaining_percent":0,"resets_at":"2026-11-22T02:00:00Z"}]},
+    {"id":"codex","identity":"codex-builder","agent":"codex","provider":"openai","repos":["demo/api"],"roles":["build"],"health":"ready","observed_at":"2026-11-18T02:00:00Z","valid_for_seconds":300,"capacity":2,"active":0,"quotas":[{"remaining_percent":65,"resets_at":"2026-11-18T04:00:00Z"}]},
+    {"id":"ollama","identity":"ollama-builder","agent":"native","provider":"ollama-cloud","repos":["demo/api"],"roles":["build"],"health":"ready","observed_at":"2026-11-18T02:00:00Z","valid_for_seconds":300,"capacity":2,"active":1,"quotas":[{"remaining_percent":95,"resets_at":"2026-11-18T04:00:00Z"}]},
+    {"id":"claude","identity":"claude-builder","agent":"claude-code","provider":"anthropic","repos":["demo/api"],"roles":["build"],"health":"ready","observed_at":"2026-11-18T02:00:00Z","valid_for_seconds":300,"capacity":1,"active":0,"quotas":[]},
+    {"id":"muse","identity":"muse-builder","agent":"muse","provider":"muse","repos":["demo/api"],"roles":["build"],"health":"ready","observed_at":"2026-11-18T02:00:00Z","valid_for_seconds":300,"capacity":1,"active":1,"quotas":[{"remaining_percent":85,"resets_at":"2026-11-18T04:00:00Z"}]}
+  ]
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=Run policy-approved PR review jobs when the watch checkpoint changes
+
+[Path]
+PathChanged=%h/.config/temper/vcto/pr-watch.json
+Unit=temper-pr-review.service
+
+[Install]
+WantedBy=default.target

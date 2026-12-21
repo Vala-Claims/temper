@@ -1,0 +1,48 @@
+# Temper
+
+> The control plane for coding agents.
+
+Temper sits above coding agents. It supervises Cursor, Claude Code, Codex, and OpenCode: it measures whether they are making progress, detects stalls and loops, changes strategy, and verifies outcomes. Reflex is the progress detector.
+
+- Site: https://temper.baby
+- GitHub: https://github.com/Vala-Claims/temper
+- License: PolyForm-Noncommercial-1.0.0 (noncommercial self-hosting). Commercial use: https://temper.baby/hosted/ (coming soon).
+- Author: James Campbell (james@valaclaims.com, https://github.com/james-see)
+
+## Install
+
+```
+curl -fsSL https://raw.githubusercontent.com/Vala-Claims/temper/main/install.sh | bash
+```
+
+```
+go install github.com/Vala-Claims/temper/cmd/temper@latest
+```
+
+## Commands
+
+- `temper` — open the TUI
+- `temper run "fix the auth tests"` — supervised run
+- `temper run --plain "..."` — no TUI, events on stdout
+- `temper inspect <run-id>` — replay the event stream
+- `temper config show` — agents, providers, reflex
+
+## The PR factory
+
+Temper can also run an opt-in, headless AI software factory around GitHub pull requests — every stage off by default, enabled per repository through an operator-owned policy file:
+
+- `temper vcto watch-prs` — an always-on watcher polls pull requests every two minutes and queues work: new PRs, comments, and failing checks.
+- `review` — an independent AI worker reads the diff and files issues with evidence. It cannot post, approve, or merge.
+- `classify` / `investigate` — report-only triage of new comments and failing checks, with structured, validated outputs. No replies, no CI reruns.
+- `remediate` — when a maintainer requests changes, one worker fixes exactly one reported finding on a locked copy of the code.
+- `verify` — the fix is tested in a sealed sandbox (Bubblewrap on Linux): no internet, no credentials, no git history. Only the operator's own check can pass it.
+- `recheck` — a different worker re-reviews the new head and records each prior finding as resolved, unresolved, regressed, or unverifiable. Fix loops are bounded; a runaway cycle pauses the PR and escalates to a human.
+- `pr-publish` — deduplicated, evidence-backed inline review comments, one operator approval each.
+- `pr-push` / `pr-merge` — fast-forward-only branch updates and a protected, evidence-gated merge. Never a force-push, never a protection bypass.
+- merged-close — Linear tickets close only on verified merge, deployment, and acceptance evidence. A green merge alone is never proof.
+
+Everything is audited in a local SQLite ledger; workers run sandboxed and never see credentials; per-worker performance scoring (pr-score) uses verified outcomes only and is advisory.
+
+## Hosted Temper
+
+Hosted Temper (https://temper.baby/hosted) is coming soon: we run the factory for you — plug in your repositories, approve work from a dashboard, and never write a config file or keep a machine alive. Waitlist: james@valaclaims.com.

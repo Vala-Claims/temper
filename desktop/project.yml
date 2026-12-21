@@ -1,0 +1,35 @@
+name: TemperDashboard
+options:
+  deploymentTarget:
+    macOS: '15.0'
+packages:
+  TemperCore:
+    path: Core
+settings:
+  base:
+    SWIFT_VERSION: '6.0'
+    # Ad-hoc locally; the release workflow overrides this with
+    # 'Developer ID Application: …' on the xcodebuild command line.
+    CODE_SIGN_IDENTITY: '-'
+    ENABLE_HARDENED_RUNTIME: YES
+targets:
+  TemperDashboard:
+    type: application
+    platform: macOS
+    sources:
+      - App
+      - path: ../LICENSE
+        buildPhase: resources
+    dependencies:
+      - package: TemperCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.james-see.temper.dashboard
+        PRODUCT_NAME: Temper
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleName: Temper
+        INFOPLIST_KEY_CFBundleDisplayName: Temper
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        MARKETING_VERSION: '0.4.0'
+        CURRENT_PROJECT_VERSION: '1'

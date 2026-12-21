@@ -1,0 +1,17 @@
+.DS_Store
+.env
+.env.*
+temper.db
+*.log
+tmp/
+dist/
+coverage.out
+/temper
+node_modules/
+.temper/
+/desktop/*.xcodeproj/
+/desktop/build/
+/desktop/Core/.build/
+/desktop/Core/.swiftpm/
+.hermes/
+temper.yaml

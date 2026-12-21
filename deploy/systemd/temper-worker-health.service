@@ -1,0 +1,10 @@
+[Unit]
+Description=Temper worker health refresh
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=2min
+Environment=PATH=%h/.local/bin:%h/.opencode/bin:%h/.bun/bin:%h/go/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TEMPER_SPARK_URL=https://model.example.org/v1
+ExecStart=%h/.local/bin/temper vcto workers health --once --workers %h/.config/temper/vcto/workers.json --valid-for 30m

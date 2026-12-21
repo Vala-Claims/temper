@@ -1,0 +1,12 @@
+[Unit]
+Description=Temper PR event dispatch preview (no launches)
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=3min
+Environment=PATH=%h/.local/bin:%h/.opencode/bin:%h/.bun/bin:%h/go/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TEMPER_PR_REPO=example/project
+Environment=TEMPER_PR_CHECKOUT=%h/p/project
+Environment=TEMPER_LINEAR_PROFILE=work
+ExecStart=%h/.local/bin/temper vcto pr-dispatch --latest --refresh-quota --repo ${TEMPER_PR_REPO} --checkout ${TEMPER_PR_CHECKOUT} --state %h/.config/temper/vcto/pr-watch.json --workers %h/.config/temper/vcto/workers.json --db %h/.config/temper/vcto/vcto.db --profile ${TEMPER_LINEAR_PROFILE} --config %h/.config/temper/temper.yaml

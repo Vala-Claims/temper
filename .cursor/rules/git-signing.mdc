@@ -1,0 +1,8 @@
+---
+description: Respect each contributor’s Git settings and publication permissions
+alwaysApply: true
+---
+
+Follow [Git signing and authorization](../../AGENTS.md#git-signing-and-authorization). Use Git’s configured defaults for commits and tags. Do not force signing, require a key, or bypass configured signing or hooks.
+
+Use the [CPR skill](../../.agents/skills/cpr/SKILL.md) only when authorized to publish a PR. It does not authorize merging.
