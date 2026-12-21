@@ -36,7 +36,7 @@ brews:
   - name: temper
     skip_upload: false
     repository:
-      owner: Vala-Claims
+      owner: james-see
       name: homebrew-tap
       branch: main
       token: "{{ .Env.TAP_TOKEN }}"
