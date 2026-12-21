@@ -1,0 +1,259 @@
+---
+import Base from "../layouts/Base.astro";
+import Terminal from "../components/Terminal.svelte";
+import CopyCmd from "../components/CopyCmd.svelte";
+
+const commands = [
+  ["temper", "open the TUI"],
+  ['temper run "fix the auth tests"', "supervised run"],
+  ['temper run --plain "..."', "no TUI, events on stdout"],
+  ["temper inspect <run-id>", "replay the event stream"],
+  ["temper config show", "agents, providers, reflex"],
+];
+---
+
+<Base
+  title="Temper — the control plane for coding agents"
+  description="Temper is the control plane for coding agents. It supervises Cursor, Claude Code, Codex, and OpenCode, uses Reflex to detect progress, stalls, and loops, and runs an opt-in AI software factory around your GitHub pull requests: independent review, sandboxed fixes, verified re-checks, and evidence-gated merges — with humans holding every lever. Install: curl -fsSL https://raw.githubusercontent.com/Vala-Claims/temper/main/install.sh | bash. https://github.com/Vala-Claims/temper"
+>
+  <header class="top">
+    <a class="brand" href="https://temper.baby">
+      <img src="/logo.png" alt="Temper" width="40" height="40" />
+      <span>TEMPER</span>
+    </a>
+    <nav>
+      <a href="https://github.com/Vala-Claims/temper">github</a>
+      <a href="/hosted">hosted</a>
+      <a href="#manual">install</a>
+    </nav>
+  </header>
+
+  <main>
+    <Terminal client:load />
+
+    <h1>The control plane for coding agents</h1>
+  <p class="deck">
+    Supervises Cursor, Claude Code, Codex, and OpenCode. Reflex detects progress, stalls, and
+    loops. And an opt-in factory runs around your GitHub pull requests — with humans holding
+    every lever.
+  </p>
+
+    <section id="manual" class="manual">
+      <h2>install</h2>
+      <p class="deck">
+        Free to self-host for <a href="https://polyformproject.org/licenses/noncommercial/1.0.0">noncommercial use</a>.
+        For commercial work, see <a href="/hosted/">Hosted Temper</a> (coming soon).
+      </p>
+      <CopyCmd client:idle />
+
+      <h2>commands</h2>
+      <dl>
+        {
+          commands.map(([cmd, note]) => (
+            <div class="cmd">
+              <dt><code>{cmd}</code></dt>
+              <dd>{note}</dd>
+            </div>
+          ))
+        }
+      </dl>
+    </section>
+
+    <section id="factory" class="manual">
+      <h2>the pr factory</h2>
+      <p class="deck">
+        Headless, per repository, and off by default. Every stage turns on through an
+        operator-owned policy file — never by the AI's own choice.
+      </p>
+      <dl>
+        {[
+          ["watch", "a tiny always-on watcher polls your pull requests every two minutes and lines up the work"],
+          ["review", "an independent AI worker reads the diff and files issues with evidence — it cannot post, approve, or merge"],
+          ["classify · investigate", "report-only triage of new comments and failing checks; structured, validated outputs"],
+          ["fix", "when a maintainer requests changes, one worker fixes exactly one finding — nothing else, on a locked copy"],
+          ["verify", "the fix is tested in a sealed sandbox: no internet, no credentials, no git history"],
+          ["re-check", "a different worker confirms the finding is resolved, regressed, or unverifiable — honestly"],
+          ["publish", "deduplicated, evidence-backed inline review comments, one operator approval each"],
+          ["ship", "fast-forward-only branch updates and a protected, evidence-gated merge — never a force-push"],
+          ["close", "tickets close only on verified merge, deployment, and acceptance evidence"],
+        ].map(([cmd, note]) => (
+          <div class="cmd">
+            <dt><code>{cmd}</code></dt>
+            <dd>{note}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <h2>the safety story</h2>
+      <dl>
+        {[
+          ["audited", "every claim, fix, verification, and merge writes a permanent ledger record anyone can inspect"],
+          ["bounded", "fix loops are counted and capped; a runaway cycle pauses the PR and asks a human"],
+          ["isolated", "workers run sandboxed, never see credentials, and can never touch the operator checkout"],
+          ["honest metrics", "per-worker scoring from verified outcomes only — advisory, never auto-switching"],
+        ].map(([cmd, note]) => (
+          <div class="cmd">
+            <dt><code>{cmd}</code></dt>
+            <dd>{note}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <h2>hosted</h2>
+      <p class="deck">
+        Don't want to run it yourself? We're building{" "}
+        <a href="/hosted">hosted Temper</a> — plug in your repos, skip the config.
+      </p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>
+      Temper is a Vala product. License: <a href="https://polyformproject.org/licenses/noncommercial/1.0.0">PolyForm Noncommercial 1.0.0</a>.
+      <a href="https://github.com/Vala-Claims/temper">github.com/Vala-Claims/temper</a>
+    </p>
+    <p class="note">
+      Optional local Reflex judge uses LFM2.5 under LFM Open License v1.0 (not OSI;
+      $10M revenue cliff). Weights are not vendored.
+    </p>
+  </footer>
+</Base>
+
+<style>
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 28px 20px 18px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--paper);
+    text-decoration: none;
+  }
+
+  .brand img {
+    display: block;
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--line);
+  }
+
+  .brand span {
+    font-family: var(--display);
+    font-weight: 800;
+    font-size: clamp(22px, 4.4vw, 32px);
+    letter-spacing: 0.12em;
+    line-height: 1;
+    color: var(--paper);
+  }
+
+  nav {
+    display: flex;
+    gap: 18px;
+    font-size: 13px;
+  }
+
+  nav a {
+    color: var(--dim);
+    text-decoration: none;
+  }
+
+  nav a:hover {
+    color: var(--paper);
+  }
+
+  main {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 0 20px 48px;
+  }
+
+  h1 {
+    margin: 28px 0 0;
+    color: var(--paper);
+    font-size: clamp(18px, 2.6vw, 22px);
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    max-width: 28ch;
+  }
+
+  .deck {
+    margin: 10px 0 0;
+    color: var(--dim);
+    font-size: 14px;
+    max-width: 52ch;
+  }
+
+  .manual {
+    margin-top: 40px;
+  }
+
+  h2 {
+    margin: 28px 0 10px;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: lowercase;
+    color: var(--dim);
+  }
+
+  dl {
+    margin: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .cmd {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  dt {
+    margin: 0;
+  }
+
+  dt code {
+    font-family: inherit;
+    font-size: 13px;
+    color: var(--paper);
+  }
+
+  dd {
+    margin: 0;
+    color: var(--dim);
+    font-size: 13px;
+  }
+
+  .foot {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 0 20px 48px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+
+  .foot p {
+    margin: 0 0 10px;
+  }
+
+  .note {
+    max-width: 72ch;
+    line-height: 1.55;
+  }
+
+  @media (max-width: 640px) {
+    .cmd {
+      grid-template-columns: 1fr;
+      gap: 4px;
+    }
+  }
+</style>

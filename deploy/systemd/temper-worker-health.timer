@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh Temper worker health every 15m
+
+[Timer]
+OnCalendar=*:00/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

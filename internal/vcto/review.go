@@ -1,0 +1,169 @@
+package vcto
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var gitHubHead = regexp.MustCompile(`^[a-f0-9]{40}$`)
+
+type reviewPR struct {
+	Number                                                                      int
+	HeadRefOid, BaseRefName, State, MergeStateStatus, ReviewDecision, Mergeable string
+	IsDraft                                                                     bool
+	Author                                                                      struct{ Login string }
+}
+
+type githubReview struct {
+	ID          int64
+	State       string
+	Commit      string    `json:"commit_id"`
+	Association string    `json:"author_association"`
+	Submitted   time.Time `json:"submitted_at"`
+	User        struct{ Login, Type string }
+}
+
+type requiredCheck struct{ Name, Bucket, State, Workflow string }
+
+// ReviewGate reports observed readiness, not authorization to merge.
+type ReviewGate struct {
+	Repo        string   `json:"repo"`
+	Number      int      `json:"number"`
+	Head        string   `json:"head"`
+	Base        string   `json:"base"`
+	Ready       bool     `json:"ready"`
+	NeedsReview bool     `json:"needs_review"`
+	Approvals   []string `json:"current_head_approvals"`
+	Blockers    []string `json:"blockers"`
+}
+
+// InspectReviewGate reads GitHub only; it never posts, approves, or merges.
+func InspectReviewGate(ctx context.Context, repo string, number int, trustedBots []string) (ReviewGate, error) {
+	return inspectReviewGate(ctx, repo, number, trustedBots, func(ctx context.Context, args ...string) ([]byte, error) {
+		return exec.CommandContext(ctx, "gh", args...).Output()
+	})
+}
+
+func inspectReviewGate(ctx context.Context, repo string, number int, bots []string, run func(context.Context, ...string) ([]byte, error)) (ReviewGate, error) {
+	if _, err := Enroll([]string{repo}, []string{"review"}); err != nil {
+		return ReviewGate{}, err
+	}
+	if number < 1 {
+		return ReviewGate{}, fmt.Errorf("PR number must be positive")
+	}
+	read := func() (reviewPR, error) {
+		var p reviewPR
+		raw, err := run(ctx, "pr", "view", strconv.Itoa(number), "-R", "github.com/"+repo, "--json", "number,headRefOid,baseRefName,state,mergeStateStatus,reviewDecision,mergeable,isDraft,author")
+		if err != nil {
+			return p, fmt.Errorf("read pull request: %w", err)
+		}
+		if json.Unmarshal(raw, &p) != nil || p.Number != number || !gitHubHead.MatchString(p.HeadRefOid) || p.Author.Login == "" || p.BaseRefName == "" {
+			return p, fmt.Errorf("invalid or incomplete pull request metadata")
+		}
+		return p, nil
+	}
+	p, err := read()
+	if err != nil {
+		return ReviewGate{}, err
+	}
+	result := ReviewGate{Repo: repo, Number: number, Head: p.HeadRefOid, Base: p.BaseRefName, Approvals: []string{}, Blockers: []string{}}
+	if p.State != "OPEN" || p.IsDraft {
+		result.Blockers = append(result.Blockers, "pull request is not open and ready for review")
+		return result, nil
+	}
+	raw, err := run(ctx, "api", "--hostname", "github.com", "--paginate", "--slurp", fmt.Sprintf("repos/%s/pulls/%d/reviews?per_page=100", repo, number))
+	if err != nil {
+		return ReviewGate{}, fmt.Errorf("read review history: %w", err)
+	}
+	var pages [][]githubReview
+	if json.Unmarshal(raw, &pages) != nil || len(pages) == 0 {
+		return ReviewGate{}, fmt.Errorf("invalid review history")
+	}
+	var reviews []githubReview
+	for _, page := range pages {
+		if page == nil {
+			return ReviewGate{}, fmt.Errorf("invalid review page")
+		}
+		reviews = append(reviews, page...)
+	}
+	checkRaw, checkErr := run(ctx, "pr", "checks", strconv.Itoa(number), "-R", "github.com/"+repo, "--required", "--json", "name,bucket,state,workflow")
+	var checks []requiredCheck
+	if checkErr != nil || json.Unmarshal(checkRaw, &checks) != nil {
+		checks = nil
+	}
+	last, err := read()
+	if err != nil {
+		return ReviewGate{}, err
+	}
+	if last != p {
+		result.Blockers = append(result.Blockers, "pull request state or revision changed during inspection; rerun")
+		return result, nil
+	}
+	evaluateReviewGate(&result, p, reviews, checks, bots)
+	return result, nil
+}
+
+func evaluateReviewGate(out *ReviewGate, p reviewPR, reviews []githubReview, checks []requiredCheck, bots []string) {
+	if p.MergeStateStatus != "CLEAN" || p.Mergeable != "MERGEABLE" {
+		out.Blockers = append(out.Blockers, "GitHub does not report a clean, mergeable pull request")
+	}
+	if p.ReviewDecision != "APPROVED" {
+		out.Blockers = append(out.Blockers, "GitHub review requirements are not satisfied")
+	}
+	latest := map[string]githubReview{}
+	for _, r := range reviews {
+		login := strings.ToLower(r.User.Login)
+		if login == "" || strings.EqualFold(login, p.Author.Login) || r.Submitted.IsZero() {
+			continue
+		}
+		switch r.State {
+		case "APPROVED", "CHANGES_REQUESTED", "DISMISSED":
+		default:
+			continue
+		}
+		if old, ok := latest[login]; !ok || r.Submitted.After(old.Submitted) || r.Submitted.Equal(old.Submitted) && r.ID > old.ID {
+			latest[login] = r
+		}
+	}
+	changesRequested := p.ReviewDecision == "CHANGES_REQUESTED"
+	for login, r := range latest {
+		if r.State == "CHANGES_REQUESTED" {
+			changesRequested = true
+			out.Blockers = append(out.Blockers, "unresolved changes requested by "+login)
+			continue
+		}
+		if r.State != "APPROVED" || r.Commit != p.HeadRefOid {
+			continue
+		}
+		if r.User.Type == "Bot" {
+			if !slices.ContainsFunc(bots, func(s string) bool { return strings.EqualFold(s, login) }) {
+				continue
+			}
+		} else if r.User.Type != "User" || strings.HasSuffix(login, "[bot]") || !slices.Contains([]string{"OWNER", "MEMBER", "COLLABORATOR"}, r.Association) {
+			continue
+		}
+		out.Approvals = append(out.Approvals, login)
+	}
+	slices.Sort(out.Approvals)
+	out.NeedsReview = len(out.Approvals) == 0 && !changesRequested
+	if len(out.Approvals) == 0 {
+		out.Blockers = append(out.Blockers, "no qualifying independent approval on the current head")
+	}
+	if len(checks) == 0 {
+		out.Blockers = append(out.Blockers, "required checks missing or unavailable")
+	}
+	for _, c := range checks {
+		if c.Name == "" || c.Bucket != "pass" || c.State != "SUCCESS" {
+			out.Blockers = append(out.Blockers, "required check is not successful: "+c.Name)
+		}
+	}
+	slices.Sort(out.Blockers)
+	out.Ready = len(out.Blockers) == 0
+}

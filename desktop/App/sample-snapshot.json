@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-11-18T02:00:00Z",
+  "sources": {
+    "github_observed_at": "2026-11-18T01:59:00Z",
+    "linear_observed_at": "2026-11-18T02:00:00Z"
+  },
+  "open_prs": [
+    {
+      "repo": "demo/api",
+      "number": 17,
+      "title": "Update report filters",
+      "state": "open"
+    },
+    {
+      "repo": "demo/web",
+      "number": 17,
+      "title": "Adjust list layout",
+      "state": "draft"
+    }
+  ],
+  "in_review": [
+    {
+      "id": "ticket-review",
+      "title": "Update report filters",
+      "state_changed_at": "2026-11-17T21:00:00Z"
+    }
+  ],
+  "in_progress": [
+    {
+      "id": "ticket-reopened",
+      "title": "Validate empty search",
+      "state_changed_at": "2026-11-18T00:45:00Z"
+    }
+  ],
+  "completed_last_24h": 1,
+  "candidate_links": [
+    {
+      "repo": "demo/api",
+      "issue_id": "ticket-review",
+      "identifier": "DEMO-42"
+    }
+  ],
+  "enrolled_repos": [
+    "demo/api"
+  ],
+  "enrolled_teams": [
+    "sample-team-uuid"
+  ]
+}

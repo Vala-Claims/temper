@@ -1,0 +1,12 @@
+{
+  "issue": "DEMO-42",
+  "pending_manual_work": [],
+  "changes": [
+    {"repo":"demo/api","pr":7,"target":"api-production","merged_revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","criteria":["synthetic-read"]},
+    {"repo":"demo/web","pr":9,"target":"web-production","merged_revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","criteria":["synthetic-view"]}
+  ],
+  "runs": [
+    {"repo":"demo/api","pr":7,"runner":"acceptance-runner","synthetic_fixture":"demo-account","started_at":"2026-11-18T01:51:00Z","finished_at":"2026-11-18T01:52:00Z","before":{"target":"api-production","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"2026-11-18T01:50:00Z"},"after":{"target":"api-production","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"2026-11-18T01:53:00Z"},"results":[{"criterion":"synthetic-read","status":"pass","evidence":"https://artifacts.example.test/runs/7/read"}]},
+    {"repo":"demo/web","pr":9,"runner":"acceptance-runner","synthetic_fixture":"demo-account","started_at":"2026-11-18T01:51:00Z","finished_at":"2026-11-18T01:52:00Z","before":{"target":"web-production","revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"2026-11-18T01:50:00Z"},"after":{"target":"web-production","revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"2026-11-18T01:53:00Z"},"results":[{"criterion":"synthetic-view","status":"pass","evidence":"https://artifacts.example.test/runs/9/view"}]}
+  ]
+}

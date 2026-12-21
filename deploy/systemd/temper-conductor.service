@@ -1,0 +1,8 @@
+[Unit]
+Description=Temper conductor (30m, triage + review)
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=15min
+ExecStart=%h/.local/bin/temper vcto conductor --triage --review --once --profile work --config %h/.config/temper/temper.yaml --db %h/.config/temper/vcto/vcto.db --repo example/project

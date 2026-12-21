@@ -1,0 +1,9 @@
+[Unit]
+Description=Preview Temper PR jobs when the watch checkpoint changes
+
+[Path]
+PathChanged=%h/.config/temper/vcto/pr-watch.json
+Unit=temper-pr-dispatch.service
+
+[Install]
+WantedBy=default.target

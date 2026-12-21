@@ -1,0 +1,26 @@
+{"sequence": 1, "payload_type": "user_prompt", "payload": {"text": "Read the example files"}}
+{"sequence": 2, "payload_type": "side_effect_intent", "payload": {"operation": "tool:bash", "command": "cat example0.txt"}}
+{"sequence": 3, "payload_type": "approval_wait.effect.started", "payload": {"kind": "approval", "command": "cat example0.txt"}}
+{"sequence": 4, "payload_type": "tool_batch.effect.started", "payload": {"kind": "tool_batch_effect", "tool": "bash", "args": "cat example0.txt"}}
+{"sequence": 5, "payload_type": "tool_batch.effect.terminal", "payload": {"kind": "tool_batch_effect", "tool": "bash", "output": "example"}}
+{"sequence": 6, "payload_type": "side_effect_intent", "payload": {"operation": "tool:bash", "command": "cat example1.txt"}}
+{"sequence": 7, "payload_type": "approval_wait.effect.started", "payload": {"kind": "approval", "command": "cat example1.txt"}}
+{"sequence": 8, "payload_type": "tool_batch.effect.started", "payload": {"kind": "tool_batch_effect", "tool": "bash", "args": "cat example1.txt"}}
+{"sequence": 9, "payload_type": "tool_batch.effect.terminal", "payload": {"kind": "tool_batch_effect", "tool": "bash", "output": "example"}}
+{"sequence": 10, "payload_type": "side_effect_intent", "payload": {"operation": "tool:bash", "command": "cat example2.txt"}}
+{"sequence": 11, "payload_type": "approval_wait.effect.started", "payload": {"kind": "approval", "command": "cat example2.txt"}}
+{"sequence": 12, "payload_type": "tool_batch.effect.started", "payload": {"kind": "tool_batch_effect", "tool": "bash", "args": "cat example2.txt"}}
+{"sequence": 13, "payload_type": "tool_batch.effect.terminal", "payload": {"kind": "tool_batch_effect", "tool": "bash", "output": "example"}}
+{"sequence": 14, "payload_type": "side_effect_intent", "payload": {"operation": "tool:bash", "command": "cat example3.txt"}}
+{"sequence": 15, "payload_type": "approval_wait.effect.started", "payload": {"kind": "approval", "command": "cat example3.txt"}}
+{"sequence": 16, "payload_type": "tool_batch.effect.started", "payload": {"kind": "tool_batch_effect", "tool": "bash", "args": "cat example3.txt"}}
+{"sequence": 17, "payload_type": "tool_batch.effect.terminal", "payload": {"kind": "tool_batch_effect", "tool": "bash", "output": "example"}}
+{"sequence": 18, "payload_type": "side_effect_intent", "payload": {"operation": "tool:bash", "command": "cat example4.txt"}}
+{"sequence": 19, "payload_type": "approval_wait.effect.started", "payload": {"kind": "approval", "command": "cat example4.txt"}}
+{"sequence": 20, "payload_type": "tool_batch.effect.started", "payload": {"kind": "tool_batch_effect", "tool": "bash", "args": "cat example4.txt"}}
+{"sequence": 21, "payload_type": "tool_batch.effect.terminal", "payload": {"kind": "tool_batch_effect", "tool": "bash", "output": "example"}}
+{"sequence": 22, "payload_type": "side_effect_intent", "payload": {"operation": "tool:bash", "command": "cat example5.txt"}}
+{"sequence": 23, "payload_type": "approval_wait.effect.started", "payload": {"kind": "approval", "command": "cat example5.txt"}}
+{"sequence": 24, "payload_type": "tool_batch.effect.started", "payload": {"kind": "tool_batch_effect", "tool": "bash", "args": "cat example5.txt"}}
+{"sequence": 25, "payload_type": "tool_batch.effect.terminal", "payload": {"kind": "tool_batch_effect", "tool": "bash", "output": "example"}}
+{"sequence": 26, "payload_type": "assistant.message", "payload": {"event": {"kind": "assistant.message", "text": "Read the examples."}}}

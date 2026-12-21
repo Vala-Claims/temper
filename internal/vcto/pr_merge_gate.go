@@ -1,0 +1,194 @@
+package vcto
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
+)
+
+// PRMergePolicy is the per-repository opt-in for automatic merges. Branches is
+// an exact allowlist of eligible base branches; there is no override flag.
+type PRMergePolicy struct {
+	Repo       string   `json:"repo"`
+	Branches   []string `json:"branches"`
+	AllowMerge bool     `json:"allow_merge"`
+}
+
+func (p *PRMergePolicy) UnmarshalJSON(data []byte) error {
+	var next PRMergePolicy
+	if !reviewObject(data, map[string]any{
+		"repo": &next.Repo, "branches": &next.Branches, "allow_merge": &next.AllowMerge,
+	}) {
+		return fmt.Errorf("invalid PR merge policy")
+	}
+	*p = next
+	return nil
+}
+
+// PRMergeOptions selects one PR at one exact head behind the opt-in policy.
+type PRMergeOptions struct {
+	Repo, DB, Head string
+	PR             int
+	Policy         PRMergePolicy
+	Bots           []string
+	Apply          bool
+}
+
+// PRMergeReport is the composed gate: GitHub readiness, policy, pause and
+// independent-review evidence. It is a readiness report, never itself
+// permission to merge.
+type PRMergeReport struct {
+	Repo              string   `json:"repo"`
+	PR                int      `json:"pr"`
+	Head              string   `json:"head"`
+	Base              string   `json:"base"`
+	Ready             bool     `json:"ready"`
+	NeedsReview       bool     `json:"needs_review"`
+	Approvals         []string `json:"current_head_approvals"`
+	Blockers          []string `json:"blockers"`
+	IndependentReview string   `json:"independent_review"`
+	Reviewer          string   `json:"reviewer,omitempty"`
+	Paused            string   `json:"paused,omitempty"`
+	State             string   `json:"state"`
+	MergeCommit       string   `json:"merge_commit,omitempty"`
+}
+
+// mergeEvidence classifies the controller-admitted review evidence for the
+// exact merge head. Anything less than a clean admitted run at this head —
+// from an independent reviewer — fails closed; only infrastructure failures
+// (unreadable or tampered admissions) are errors, absent evidence is a state.
+func mergeEvidence(ctx context.Context, l *Ledger, repo string, pr int, head string) (string, string, error) {
+	a, report, found, err := l.latestReviewAdmission(ctx, repo, pr)
+	if err != nil {
+		return "missing", "", err
+	}
+	if !found || strings.TrimSpace(a.Reviewer) == "" {
+		return "missing", "", nil
+	}
+	if a.Head != head {
+		return "stale", a.Reviewer, nil
+	}
+	if len(report.Findings) > 0 {
+		return "findings", a.Reviewer, nil
+	}
+	return "clean", a.Reviewer, nil
+}
+
+// GateProtectedMerge previews or applies one policy-gated squash merge,
+// composing the existing GitHub review gate with an opt-in repository policy,
+// controller-admitted independent review evidence, an unpaused ledger and an
+// exact head SHA. It never bypasses branch protection and offers no override.
+func GateProtectedMerge(ctx context.Context, o PRMergeOptions) (PRMergeReport, error) {
+	run := func(ctx context.Context, args ...string) ([]byte, error) {
+		return exec.CommandContext(ctx, "gh", args...).Output()
+	}
+	return gateProtectedMerge(ctx, o, run)
+}
+
+func gateProtectedMerge(ctx context.Context, o PRMergeOptions, run func(context.Context, ...string) ([]byte, error)) (PRMergeReport, error) {
+	var out PRMergeReport
+	p := o.Policy
+	if !p.AllowMerge || !strings.EqualFold(p.Repo, o.Repo) || len(p.Branches) == 0 ||
+		o.PR < 1 || !gitHubHead.MatchString(o.Head) {
+		return out, fmt.Errorf("require an enrolled repository, PR, exact head, approved base branches and allow_merge")
+	}
+	scope, err := Enroll([]string{o.Repo}, []string{"pr-merge"})
+	if err != nil {
+		return out, err
+	}
+	l, err := publicationLedger(o.DB, o.Apply)
+	if err != nil {
+		return out, err
+	}
+	defer l.Close()
+	now := time.Now()
+	pauses, err := l.readPauses(ctx, now)
+	if err != nil {
+		return out, err
+	}
+	pauseReason := ""
+	if reason, blocked := pauseBlockReason(pauses, PauseScopeRepository, o.Repo, now); blocked {
+		pauseReason = reason
+	}
+	gate, err := inspectReviewGate(ctx, o.Repo, o.PR, o.Bots, run)
+	if err != nil {
+		return out, err
+	}
+	if gate.Head != o.Head {
+		return out, fmt.Errorf("current PR head differs from the expected head")
+	}
+	evidence, reviewer, err := mergeEvidence(ctx, l, o.Repo, o.PR, o.Head)
+	if err != nil {
+		return out, err
+	}
+	blockers := slices.Clone(gate.Blockers)
+	if !slices.Contains(p.Branches, gate.Base) {
+		blockers = append(blockers, "base branch "+gate.Base+" is not an approved merge target")
+	}
+	switch evidence {
+	case "missing":
+		blockers = append(blockers, "no clean admitted independent review at this head")
+	case "stale":
+		blockers = append(blockers, "admitted independent review is not at this head")
+	case "findings":
+		blockers = append(blockers, "admitted independent review still has unresolved findings")
+	}
+	if pauseReason != "" {
+		blockers = append(blockers, "repository paused: "+pauseReason)
+	}
+	slices.Sort(blockers)
+	out = PRMergeReport{Repo: o.Repo, PR: o.PR, Head: gate.Head, Base: gate.Base,
+		Ready: gate.Ready && len(blockers) == 0, NeedsReview: gate.NeedsReview,
+		Approvals: gate.Approvals, Blockers: blockers, IndependentReview: evidence,
+		Reviewer: reviewer, Paused: pauseReason}
+	key := fmt.Sprintf("merge:%s#%d", strings.ToLower(o.Repo), o.PR)
+	if receipt, found, err := noticeOutcome(ctx, l, scope, key); err != nil {
+		return out, err
+	} else if found {
+		if !gitHubHead.MatchString(receipt) {
+			return out, fmt.Errorf("merge already attempted; inspect the pull request and the ledger before retrying")
+		}
+		out.State, out.MergeCommit = "already_merged", receipt
+		return out, nil
+	}
+	if !o.Apply {
+		out.State = "preview"
+		return out, nil
+	}
+	if len(blockers) > 0 {
+		return out, fmt.Errorf("merge blocked: %s", strings.Join(blockers, "; "))
+	}
+	// Recheck the operator-controlled gates immediately before applying; the
+	// GitHub gate and exact head are re-verified inside ProtectedMerge itself.
+	now = time.Now()
+	pauses, err = l.readPauses(ctx, now)
+	if err != nil {
+		return out, err
+	}
+	if reason, blocked := pauseBlockReason(pauses, PauseScopeRepository, o.Repo, now); blocked {
+		return out, fmt.Errorf("merge refused: %s", reason)
+	}
+	evidence, _, err = mergeEvidence(ctx, l, o.Repo, o.PR, o.Head)
+	if err != nil || evidence != "clean" {
+		return out, fmt.Errorf("independent review evidence changed before the merge; rerun the preview")
+	}
+	claimed, err := l.ClaimAction(ctx, scope, key, "controller", now.Add(10*time.Minute))
+	if err != nil {
+		return out, err
+	}
+	if !claimed {
+		return out, fmt.Errorf("merge already attempted; inspect the pull request and the ledger before retrying")
+	}
+	sha, err := protectedMerge(ctx, o.Repo, o.PR, o.Head, o.Bots, run)
+	if err != nil {
+		return out, fmt.Errorf("merge unverified; claim retained for inspection: %w", err)
+	}
+	if ok, err := l.FinishAction(ctx, scope, key, "controller", sha); err != nil || !ok {
+		return out, fmt.Errorf("merged %s but could not journal the receipt; inspect the ledger", sha)
+	}
+	out.State, out.MergeCommit, out.Ready = "merged", sha, true
+	return out, nil
+}

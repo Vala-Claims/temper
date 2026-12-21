@@ -1,0 +1,4 @@
+{"id": "m1", "created": 1, "role": "user", "content": [{"type": "text", "text": "Read the example"}]}
+{"id": "m2", "created": 2, "role": "assistant", "content": [{"type": "toolRequest", "id": "t1", "toolCall": {"name": "developer__read_file", "arguments": {"path": "example.txt"}}}]}
+{"id": "m3", "created": 3, "role": "assistant", "content": [{"type": "toolResponse", "id": "t1", "toolResult": {"content": [{"type": "text", "text": "example"}], "isError": false}}]}
+{"id": "m4", "created": 4, "role": "assistant", "content": [{"type": "text", "text": "Read the example."}]}

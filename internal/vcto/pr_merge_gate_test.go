@@ -1,0 +1,258 @@
+package vcto
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type mergeFixture struct {
+	head, base   string
+	draft, dirty bool
+	decision     string
+	checkState   string
+	reviews      string
+	mergeRefused bool
+	timeoutMerge bool
+	verifyOpen   bool
+	verifyFails  bool
+	mergeCalls   int
+}
+
+// TestPRMergeGate composes the existing GitHub review gate with the opt-in
+// repository policy, controller-admitted independent review evidence, an
+// unpaused ledger and an exact head — with no protection bypass anywhere.
+func TestPRMergeGate(t *testing.T) {
+	dir := t.TempDir()
+	head := strings.Repeat("a", 40)
+	mergeSHA := strings.Repeat("e", 40)
+	f := &mergeFixture{head: head, base: "main", decision: "APPROVED", checkState: "SUCCESS",
+		reviews: `[{"id":1,"commit_id":"` + head + `","state":"APPROVED","author_association":"MEMBER","submitted_at":"2026-12-19T00:00:00Z","user":{"login":"kyle","type":"User"}}]`}
+	run := func(ctx context.Context, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case args[0] == "pr" && args[1] == "view" && strings.Contains(joined, "mergeCommit"):
+			if f.verifyFails {
+				return nil, errors.New("view failed")
+			}
+			if f.verifyOpen {
+				return []byte(`{"number":3,"state":"OPEN","headRefOid":"` + head + `","mergedAt":null,"mergeCommit":{"oid":""}}`), nil
+			}
+			return []byte(`{"number":3,"state":"MERGED","headRefOid":"` + head + `","mergedAt":"2026-12-19T00:00:00Z","mergeCommit":{"oid":"` + mergeSHA + `"}}`), nil
+		case args[0] == "pr" && args[1] == "view":
+			state, mergeable := "OPEN", "MERGEABLE"
+			mergeState := "CLEAN"
+			if f.dirty {
+				mergeState, mergeable = "DIRTY", "CONFLICTING"
+			}
+			return []byte(fmt.Sprintf(`{"number":3,"headRefOid":%q,"baseRefName":%q,"state":%q,"mergeStateStatus":%q,"reviewDecision":%q,"mergeable":%q,"isDraft":%t,"author":{"login":"dev"}}`,
+				f.head, f.base, state, mergeState, f.decision, mergeable, f.draft)), nil
+		case args[0] == "pr" && args[1] == "checks":
+			return []byte(`[{"name":"ci","bucket":"pass","state":"` + f.checkState + `","workflow":"ci.yml"}]`), nil
+		case args[0] == "pr" && args[1] == "merge":
+			f.mergeCalls++
+			for _, a := range args {
+				if strings.EqualFold(a, "--admin") || strings.Contains(strings.ToLower(a), "bypass") {
+					t.Fatalf("protection bypass attempted: %v", args)
+				}
+			}
+			if !strings.Contains(joined, "--squash") || !strings.Contains(joined, "--match-head-commit "+head) {
+				t.Fatalf("merge not pinned to the exact head: %v", args)
+			}
+			if f.timeoutMerge {
+				return nil, context.DeadlineExceeded
+			}
+			if f.mergeRefused {
+				return nil, errors.New("required status checks have not passed: protected branch")
+			}
+			return []byte("merged"), nil
+		case args[0] == "api":
+			// --paginate --slurp yields an array of pages; f.reviews is one page.
+			return []byte("[" + f.reviews + "]"), nil
+		}
+		return nil, fmt.Errorf("unexpected gh call: %v", args)
+	}
+	admit := func(name, atHead, result string, findings []reviewFinding, reviewer string) string {
+		t.Helper()
+		db := filepath.Join(dir, "ledger-"+name+".db")
+		l, err := OpenLedger(context.Background(), db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		report := reviewReport{reviewIdentity{Version: 1, Repo: "demo/api", PR: 3, Head: atHead, RunID: "run-" + name}, result, findings}
+		path := filepath.Join(dir, "report-"+name+".json")
+		data, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.admitReview(context.Background(), report, path, "base-sha-00000000000000000000000000000000000000", "dev", reviewer); err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	policy := PRMergePolicy{Repo: "demo/api", Branches: []string{"main"}, AllowMerge: true}
+	opts := func(db string) PRMergeOptions {
+		return PRMergeOptions{Repo: "demo/api", PR: 3, Head: head, DB: db, Policy: policy}
+	}
+	gate := func(o PRMergeOptions, apply bool) (PRMergeReport, error) {
+		o.Apply = apply
+		return gateProtectedMerge(context.Background(), o, run)
+	}
+	blocked := func(t *testing.T, o PRMergeOptions, want string) {
+		t.Helper()
+		calls := f.mergeCalls
+		if _, err := gate(o, true); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want %q, got %v", want, err)
+		}
+		if f.mergeCalls != calls {
+			t.Fatalf("blocked merge attempted the write (%s)", want)
+		}
+	}
+
+	clean := admit("clean", head, "no_findings", nil, "independent")
+
+	// Preview: all gates green, no write performed.
+	preview, err := gate(opts(clean), false)
+	if err != nil || preview.State != "preview" || !preview.Ready || preview.IndependentReview != "clean" ||
+		preview.Reviewer != "independent" || len(preview.Blockers) != 0 || f.mergeCalls != 0 {
+		t.Fatalf("preview: %+v %v", preview, err)
+	}
+	// Apply: squash at the pinned head, verified merge SHA, audited receipt.
+	merged, err := gate(opts(clean), true)
+	if err != nil || merged.State != "merged" || merged.MergeCommit != mergeSHA || f.mergeCalls != 1 {
+		t.Fatalf("apply: %+v %v calls=%d", merged, err, f.mergeCalls)
+	}
+	// Duplicate delivery is idempotent: replay reports the receipt.
+	replay, err := gate(opts(clean), true)
+	if err != nil || replay.State != "already_merged" || replay.MergeCommit != mergeSHA || f.mergeCalls != 1 {
+		t.Fatalf("replay: %+v %v calls=%d", replay, err, f.mergeCalls)
+	}
+
+	// Fresh ledger per negative case; each must refuse without any merge call.
+	fresh := func(t *testing.T) PRMergeOptions {
+		t.Helper()
+		name := strings.NewReplacer("/", "-", " ", "-").Replace(t.Name())
+		return opts(admit(name, head, "no_findings", nil, "independent"))
+	}
+	t.Run("stale head", func(t *testing.T) {
+		o := fresh(t)
+		o.Head = strings.Repeat("b", 40)
+		blocked(t, o, "current PR head differs")
+	})
+	t.Run("evidence missing", func(t *testing.T) {
+		o := opts(filepath.Join(dir, "ledger-empty.db"))
+		l, err := OpenLedger(context.Background(), o.DB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.Close()
+		blocked(t, o, "no clean admitted independent review")
+	})
+	t.Run("evidence stale", func(t *testing.T) {
+		o := opts(admit("oldhead", strings.Repeat("c", 40), "no_findings", nil, "independent"))
+		blocked(t, o, "is not at this head")
+	})
+	t.Run("unresolved findings", func(t *testing.T) {
+		o := opts(admit("findings", head, "findings",
+			[]reviewFinding{{Path: "x.go", Line: 1, Severity: "high", Evidence: "bug"}}, "independent"))
+		blocked(t, o, "unresolved findings")
+	})
+	t.Run("no independent reviewer", func(t *testing.T) {
+		o := opts(admit("noreviewer", head, "no_findings", nil, ""))
+		blocked(t, o, "no clean admitted independent review")
+	})
+	t.Run("revoked approval", func(t *testing.T) {
+		f.reviews = `[{"id":2,"commit_id":"` + head + `","state":"CHANGES_REQUESTED","author_association":"MEMBER","submitted_at":"2026-12-19T01:00:00Z","user":{"login":"kyle","type":"User"}}]`
+		f.decision = "CHANGES_REQUESTED"
+		defer func() {
+			f.reviews, f.decision = `[{"id":1,"commit_id":"`+head+`","state":"APPROVED","author_association":"MEMBER","submitted_at":"2026-12-19T00:00:00Z","user":{"login":"kyle","type":"User"}}]`, "APPROVED"
+		}()
+		blocked(t, fresh(t), "changes requested")
+	})
+	t.Run("pending CI", func(t *testing.T) {
+		f.checkState = "PENDING"
+		defer func() { f.checkState = "SUCCESS" }()
+		blocked(t, fresh(t), "required check is not successful")
+	})
+	t.Run("draft", func(t *testing.T) {
+		f.draft = true
+		defer func() { f.draft = false }()
+		blocked(t, fresh(t), "not open and ready")
+	})
+	t.Run("conflict", func(t *testing.T) {
+		f.dirty = true
+		defer func() { f.dirty = false }()
+		blocked(t, fresh(t), "clean, mergeable")
+	})
+	t.Run("self-review approval", func(t *testing.T) {
+		f.reviews = `[{"id":3,"commit_id":"` + head + `","state":"APPROVED","author_association":"OWNER","submitted_at":"2026-12-19T00:00:00Z","user":{"login":"dev","type":"User"}}]`
+		defer func() {
+			f.reviews = `[{"id":1,"commit_id":"` + head + `","state":"APPROVED","author_association":"MEMBER","submitted_at":"2026-12-19T00:00:00Z","user":{"login":"kyle","type":"User"}}]`
+		}()
+		blocked(t, fresh(t), "no qualifying independent approval")
+	})
+	t.Run("unapproved base branch", func(t *testing.T) {
+		o := fresh(t)
+		o.Policy.Branches = []string{"develop"}
+		blocked(t, o, "not an approved merge target")
+	})
+	t.Run("policy off", func(t *testing.T) {
+		o := fresh(t)
+		o.Policy.AllowMerge = false
+		if _, err := gate(o, true); err == nil || !strings.Contains(err.Error(), "allow_merge") {
+			t.Fatalf("policy off merged: %v", err)
+		}
+	})
+	t.Run("paused repository", func(t *testing.T) {
+		o := fresh(t)
+		l, err := OpenLedger(context.Background(), o.DB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.SetPause(context.Background(), &Pause{Scope: PauseScopeRepository, Target: "demo/api", Reason: "operator hold", Until: time.Now().Add(time.Hour)}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		l.Close()
+		blocked(t, o, "repository paused")
+	})
+	t.Run("protected branch refusal", func(t *testing.T) {
+		f.mergeRefused, f.verifyOpen = true, true
+		defer func() { f.mergeRefused, f.verifyOpen = false, false }()
+		o := fresh(t)
+		if _, err := gate(o, true); err == nil || !strings.Contains(err.Error(), "claim retained") {
+			t.Fatalf("protection refusal not held: %v", err)
+		}
+		if _, err := gate(o, true); err == nil || !strings.Contains(err.Error(), "already attempted") {
+			t.Fatalf("uncertain merge retried blindly: %v", err)
+		}
+	})
+	t.Run("timeout", func(t *testing.T) {
+		f.timeoutMerge, f.verifyOpen = true, true
+		defer func() { f.timeoutMerge, f.verifyOpen = false, false }()
+		o := fresh(t)
+		if _, err := gate(o, true); err == nil || !strings.Contains(err.Error(), "claim retained") {
+			t.Fatalf("timeout not held: %v", err)
+		}
+		if _, err := gate(o, true); err == nil || !strings.Contains(err.Error(), "already attempted") {
+			t.Fatalf("timed-out merge retried blindly: %v", err)
+		}
+	})
+	t.Run("unverified read-back", func(t *testing.T) {
+		f.verifyFails = true
+		defer func() { f.verifyFails = false }()
+		o := fresh(t)
+		if _, err := gate(o, true); err == nil || !strings.Contains(err.Error(), "claim retained") {
+			t.Fatalf("unverified merge accepted: %v", err)
+		}
+	})
+}

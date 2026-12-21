@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "observed_at": "2026-12-01T12:00:01Z",
+  "repo": "o/r",
+  "open_prs": 0,
+  "in_review": 0,
+  "in_progress": 0,
+  "active_workers": 0,
+  "held_claims": 0,
+  "triage_enabled": true,
+  "triage_found": 2,
+  "triage_applied": 1,
+  "applied": true,
+  "actions": [
+    "observe: 0 prs, 0 review, 0 progress",
+    "triage VAL-2: no configured route for this issue",
+    "triage sweep: 2 candidates"
+  ]
+}

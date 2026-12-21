@@ -1,0 +1,12 @@
+{
+  "repo": "example/project",
+  "routes": ["review", "incremental"],
+  "not_before": "2030-01-01T00:00:00Z",
+  "builders": {
+    "trusted-login": "builder-identity"
+  },
+  "models": {
+    "worker-id": "exact-model"
+  },
+  "max_concurrent": 1
+}
