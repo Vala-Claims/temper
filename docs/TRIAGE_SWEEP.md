@@ -642,6 +642,31 @@ verification record are retained under the ledger directory, outside the
 worktree. Nothing is pushed; eligibility is evidence for a later,
 separately-authorized update, not permission.
 
+##### Auto-bound remediation mode
+
+For repeated change requests, an operator can opt into automatic binding instead
+of naming one job/review/finding each time:
+
+```json
+{"repo":"example/service","routes":["review","incremental","conflict","remediate","classify","investigate"],
+ "builders":{"trusted-builder":"builder-identity"},
+ "models":{"runner-omp":"spark/qwen4-35b-a3b"},
+ "remediation":{"mode":"auto","verify":"grep -Fxq 'fixed value' path/to/file"}}
+```
+
+In `mode: "auto"`, `job`, `review_run` and `finding_id` are omitted. The
+dispatcher still requires one current unambiguous change request, then uses the
+latest accepted review admission for that PR only when it matches the current
+head, base, author and is under 24 hours old. It selects the highest-severity
+finding on an added line of the PR diff deterministically (severity, path, line,
+evidence), excludes the reviewer worker, keeps the cycle limit/escalation guard,
+runs the existing isolated-worktree checks and retains verification evidence.
+`verify` is optional in auto mode: when omitted, a completed remediation records
+`verification.state: "not_run"` and `eligible_for_push: false`; it never becomes
+push-eligible without a passed isolated check. Roll back by removing `remediate`
+from policy `routes` (read on each invocation) or stopping
+`temper-pr-review.path`; no service restart is needed.
+
 ##### Pushing the verified fix (separate opt-in)
 
 `pr-push` is the gate between a verified local fix and the PR branch. It is a
