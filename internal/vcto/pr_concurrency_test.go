@@ -208,6 +208,17 @@ fi
 		t.Fatalf("starved job never ran: %+v %v", ds, err)
 	}
 
+	// An ineligible oldest job must not consume the pass capacity and starve
+	// an eligible job behind it.
+	t.Setenv("PR_FIXTURE_3", strings.Replace(liveA, `"author":{"login":"dev"}`, `"author":{"login":"kyle-aquino"}`, 1))
+	maxSeen.Store(0)
+	stateStarve := checkpoint("state-starve.json", job("review", 3, headA, older), job("review", 4, headB, newer))
+	ds, err = dispatch(options(stateStarve, filepath.Join(dir, "led-starve.db"), 1, 0, false))
+	if err != nil || len(ds) != 2 || ds[0].State != "author_not_enrolled" || ds[1].State != "completed" || maxSeen.Load() != 1 {
+		t.Fatalf("ineligible oldest job starved eligible job: %+v max=%d %v", ds, maxSeen.Load(), err)
+	}
+	t.Setenv("PR_FIXTURE_3", liveA)
+
 	// Per-PR serialization: two current jobs for the same PR, only one runs
 	// (which one wins the race is not deterministic).
 	stateSerial := checkpoint("state-s.json", job("review", 3, headA, older), job("incremental", 3, headA, newer))
