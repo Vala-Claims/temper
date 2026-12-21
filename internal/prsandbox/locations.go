@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"io/fs"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -28,23 +27,35 @@ func (j Job) diff(ctx context.Context, workspace string) *exec.Cmd {
 	return exec.CommandContext(ctx, "git", "-C", workspace, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", rev, "--", ":(exclude,glob)**/.env", ":(exclude,glob)**/.env.*", ":(exclude,glob)**/.temper/**", ":(exclude,glob)**/.omp/**")
 }
 
-func (l Location) safe(root string) bool {
-	if l.Line < 1 || len(l.Path) > 4096 || !fs.ValidPath(l.Path) || strings.ContainsAny(l.Path, "\\\x00\r\n\t") || !filepath.IsLocal(l.Path) {
+func (l Location) safe(ctx context.Context, root, head string) bool {
+	if l.Line < 1 || len(l.Path) > 4096 || !fs.ValidPath(l.Path) || strings.ContainsAny(l.Path, "\\\x00\r\n\t") || !filepath.IsLocal(l.Path) || head == "" {
 		return false
 	}
-	var info os.FileInfo
 	for _, part := range strings.Split(l.Path, "/") {
 		if excluded(part) || part == diffName || part == outputDir {
 			return false
 		}
-		root = filepath.Join(root, part)
-		var err error
-		info, err = os.Lstat(root)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			return false
-		}
 	}
-	return info.Mode().IsRegular()
+	// Validate against the pinned PR head tree, not the operator checkout
+	// working tree: PR-added files do not exist on the operator branch.
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "ls-tree", "-z", head, "--", l.Path)
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	entries := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	if len(entries) != 1 {
+		return false
+	}
+	meta, name, ok := strings.Cut(entries[0], "\t")
+	if !ok || name != l.Path {
+		return false
+	}
+	fields := strings.Fields(meta)
+	if len(fields) != 3 || fields[1] != "blob" {
+		return false
+	}
+	return fields[0] == "100644" || fields[0] == "100755"
 }
 
 var hunkHeader = regexp.MustCompile(`^@@ -[0-9]+(,[0-9]+)? \+([0-9]+)(,[0-9]+)? @@`)
@@ -58,7 +69,7 @@ func (j Job) ReviewLocations(ctx context.Context, workspace string, locations []
 	}
 	pending := make(map[Location]bool)
 	for _, loc := range locations {
-		if !loc.safe(workspace) {
+		if !loc.safe(ctx, workspace, j.Head) {
 			return false
 		}
 		pending[loc] = true

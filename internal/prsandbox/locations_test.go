@@ -70,3 +70,42 @@ func TestReviewLocations(t *testing.T) {
 		t.Fatal("missing previous revision accepted")
 	}
 }
+
+func TestReviewLocationsPRAddedFileWithStaleCheckout(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git: %v %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "old.txt"), []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("-c", "user.name=Fixture", "-c", "user.email=test@example.test", "commit", "-qm", "base")
+	base := git("rev-parse", "HEAD")
+	if err := os.MkdirAll(filepath.Join(dir, "new"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new", "file.go"), []byte("package new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("-c", "user.name=Fixture", "-c", "user.email=test@example.test", "commit", "-qm", "add new file")
+	head := git("rev-parse", "HEAD")
+	git("checkout", "-q", base) // stale operator checkout: new/file.go absent
+	if _, err := os.Lstat(filepath.Join(dir, "new", "file.go")); !os.IsNotExist(err) {
+		t.Fatal("fixture working tree unexpectedly contains PR-added file")
+	}
+	job := Job{Action: "review", Base: base, Head: head}
+	if !job.ReviewLocations(t.Context(), dir, []Location{{Path: "new/file.go", Line: 1}}) {
+		t.Fatal("PR-added file finding rejected against stale checkout")
+	}
+}

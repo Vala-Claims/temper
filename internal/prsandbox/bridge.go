@@ -119,9 +119,24 @@ func bridge(action, model, goal string) error {
 	// Repository instructions are untrusted PR content. Do not load AGENTS.md,
 	// rules or LSP discovery into the sandboxed worker. Report-only jobs get
 	// only the tools needed to write their output; no shell is exposed.
-	cmd := exec.Command("/bin/omp", "--print", "--mode", "json", "--model", "spark/"+model, "--cwd", "/work", "--offline", "--no-session", "--no-extensions", "--no-skills", "--no-context-files", "--no-rules", "--no-lsp", "--no-tools", "--tools", workerTools(action), prompt)
+	cmd := exec.Command("/bin/omp", ompArgs(action, model, prompt)...)
 	cmd.Stdout = os.Stdout
 	return cmd.Run()
+}
+
+// workerMaxTime bounds one sandboxed OMP turn so a wedged model/tool loop
+// exits with a failure instead of retaining dispatch capacity indefinitely.
+const workerMaxTime = "15m"
+
+func ompArgs(action, model, prompt string) []string {
+	return []string{
+		"--print", "--mode", "json", "--model", "spark/" + model,
+		"--cwd", "/work", "--offline", "--no-session",
+		"--no-extensions", "--no-skills", "--no-context-files", "--no-rules", "--no-lsp",
+		"--no-tools", "--tools", workerTools(action),
+		"--auto-approve", "--max-time", workerMaxTime,
+		prompt,
+	}
 }
 
 func workerTools(action string) string {
