@@ -16,13 +16,43 @@ import (
 	"github.com/Vala-Claims/temper/internal/prsandbox"
 )
 
-// RemediationPolicy explicitly selects one actionable finding for one job.
+// RemediationPolicy selects one actionable finding for one job. Manual mode
+// binds an exact job/review_run/finding_id; auto mode selects the highest
+// severity finding from the latest fresh accepted review at the PR head.
 // Verify is static operator input, never populated from a worker or GitHub.
 type RemediationPolicy struct {
-	Job       string `json:"job"`
-	ReviewRun string `json:"review_run"`
-	FindingID string `json:"finding_id"`
-	Verify    string `json:"verify"`
+	Mode      string `json:"mode,omitempty"`
+	Job       string `json:"job,omitempty"`
+	ReviewRun string `json:"review_run,omitempty"`
+	FindingID string `json:"finding_id,omitempty"`
+	Verify    string `json:"verify,omitempty"`
+}
+
+func (r *RemediationPolicy) auto() bool {
+	return r != nil && strings.EqualFold(strings.TrimSpace(r.Mode), "auto")
+}
+
+func (r *RemediationPolicy) validate() error {
+	if r == nil {
+		return errors.New("require a remediation policy binding this job, review_run, finding_id and verification check")
+	}
+	mode := strings.ToLower(strings.TrimSpace(r.Mode))
+	if mode != "" && mode != "manual" && mode != "auto" {
+		return errors.New("remediation mode must be manual or auto")
+	}
+	if len(r.Verify) > 8192 || strings.ContainsRune(r.Verify, 0) {
+		return errors.New("invalid remediation verification check")
+	}
+	if mode == "auto" {
+		if strings.TrimSpace(r.Job) != "" || strings.TrimSpace(r.ReviewRun) != "" || strings.TrimSpace(r.FindingID) != "" {
+			return errors.New("auto remediation takes no job, review_run or finding_id")
+		}
+		return nil
+	}
+	if r.Job == "" || r.ReviewRun == "" || r.FindingID == "" || strings.TrimSpace(r.Verify) == "" {
+		return errors.New("require a remediation policy binding this job, review_run, finding_id and verification check")
+	}
+	return nil
 }
 
 type remediationEvidence struct {
@@ -56,9 +86,27 @@ func currentChangeRequest(j PRJob, s prSnapshot) bool {
 	return requests == 1 && s.Items["decision"].State != "APPROVED"
 }
 
+func remediationSeverityRank(s string) int {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return 0
+	case "high":
+		return 1
+	case "medium":
+		return 2
+	case "low":
+		return 3
+	default:
+		return 4
+	}
+}
+
 func (l *Ledger) selectRemediation(ctx context.Context, o PRDispatchOptions, j PRJob, p prTarget, s prSnapshot) (*remediationEvidence, prComment, error) {
 	rule := o.Policy.Remediation
-	if rule == nil || rule.Job != j.ID || rule.ReviewRun == "" || rule.FindingID == "" || strings.TrimSpace(rule.Verify) == "" || len(rule.Verify) > 8192 || strings.ContainsRune(rule.Verify, 0) {
+	if err := rule.validate(); err != nil {
+		return nil, prComment{}, err
+	}
+	if !rule.auto() && rule.Job != j.ID {
 		return nil, prComment{}, errors.New("require a remediation policy binding this job, review_run, finding_id and verification check")
 	}
 	if !currentChangeRequest(j, s) {
@@ -71,11 +119,66 @@ func (l *Ledger) selectRemediation(ctx context.Context, o PRDispatchOptions, j P
 	if err != nil {
 		return nil, prComment{}, err
 	}
+	now := time.Now()
+	if rule.auto() {
+		a, report, found, err := l.latestReviewAdmission(ctx, o.Repo, j.Number)
+		if err != nil {
+			return nil, prComment{}, err
+		}
+		if !found || report.Result != "findings" || len(report.Findings) == 0 {
+			return nil, prComment{}, errors.New("no accepted findings review available for auto remediation")
+		}
+		if a.PR != j.Number || a.Head != j.Head || a.Base != p.BaseRefOID || a.Author != p.Author.Login ||
+			strings.TrimSpace(a.Reviewer) == "" || a.AcceptedAt.After(now) || now.Sub(a.AcceptedAt) >= 24*time.Hour {
+			return nil, prComment{}, errors.New("stale or mismatched review admission")
+		}
+		candidates := slices.Clone(report.Findings)
+		slices.SortStableFunc(candidates, func(x, y reviewFinding) int {
+			if rx, ry := remediationSeverityRank(x.Severity), remediationSeverityRank(y.Severity); rx != ry {
+				if rx < ry {
+					return -1
+				}
+				return 1
+			}
+			if x.Path != y.Path {
+				if x.Path < y.Path {
+					return -1
+				}
+				return 1
+			}
+			if x.Line != y.Line {
+				if x.Line < y.Line {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(x.Evidence, y.Evidence)
+		})
+		root, _, err := dispatchCheckout(ctx, o.Checkout, o.Repo)
+		if err != nil {
+			return nil, prComment{}, err
+		}
+		job := prsandbox.Job{Action: "review", Base: a.Base, Head: a.Head}
+		var f reviewFinding
+		foundLocation := false
+		for _, cand := range candidates {
+			if job.ReviewLocations(ctx, root, []prsandbox.Location{{Path: cand.Path, Line: cand.Line}}) {
+				f, foundLocation = cand, true
+				break
+			}
+		}
+		if !foundLocation {
+			return nil, prComment{}, errors.New("no actionable finding on an added line of this PR")
+		}
+		fid := newInlineComment(a.reviewIdentity, f).FindingID
+		e := &remediationEvidence{Job: j.ID, Head: j.Head, ReviewRun: a.RunID, Reviewer: a.Reviewer, FindingID: fid,
+			Path: f.Path, CheckSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(rule.Verify))), State: "not_run"}
+		return e, prComment{Kind: "finding", NodeID: fid, Body: f.Evidence, Path: f.Path, Line: f.Line}, nil
+	}
 	a, report, err := l.acceptedReview(ctx, scope, o.Repo, rule.ReviewRun)
 	if err != nil {
 		return nil, prComment{}, err
 	}
-	now := time.Now()
 	if a.PR != j.Number || a.Head != j.Head || a.Base != p.BaseRefOID || a.Author != p.Author.Login ||
 		strings.TrimSpace(a.Reviewer) == "" || a.AcceptedAt.After(now) || now.Sub(a.AcceptedAt) >= 24*time.Hour {
 		return nil, prComment{}, errors.New("stale or mismatched review admission")
@@ -149,6 +252,17 @@ func verifyLocalFix(ctx context.Context, o PRDispatchOptions, j PRJob, p prTarge
 		e.PatchSHA256 = fmt.Sprintf("%x", sha256.Sum256(patch))
 		if err := os.WriteFile(e.PatchPath, patch, 0600); err != nil {
 			return err
+		}
+		if o.Policy.Remediation.auto() && strings.TrimSpace(o.Policy.Remediation.Verify) == "" {
+			latest, s, err := livePR(ctx, o.Repo, j.Number)
+			after, diffErr := remediationPatch(ctx, workspace, j.Head, e.Path)
+			if err != nil || !j.current(s, time.Now()) || !currentChangeRequest(j, s) || *latest.IsCrossRepository || latest.Author.Login != p.Author.Login || latest.BaseRefOID != p.BaseRefOID || diffErr != nil || sha256.Sum256(after) != sha256.Sum256(patch) {
+				e.State, d.RemediationReason = "superseded", "target, request or patch changed or unavailable during verification"
+			} else {
+				e.State, e.Eligible = "not_run", false
+				d.RemediationOutcome, d.RemediationReason = "completed", ""
+			}
+			return retainVerification(o, e, d, output)
 		}
 		verify := o.verify
 		if verify == nil {

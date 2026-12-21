@@ -259,4 +259,118 @@ esac
 	if err != nil || string(wtData) != "fixed\n" {
 		t.Fatalf("worktree fix missing: %q err=%v", wtData, err)
 	}
+	// Auto mode without a verification script still launches and completes,
+	// but its evidence is explicitly unverified and not push-eligible.
+	autoDB := filepath.Join(dir, "ledger-auto.db")
+	al, err := OpenLedger(t.Context(), autoDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := al.admitReview(t.Context(), report, reportPath, baseSHA, "dev", "independent"); err != nil {
+		t.Fatal(err)
+	}
+	al.Close()
+	o.DB = autoDB
+	o.Policy.Remediation = &RemediationPolicy{Mode: "auto"}
+	o.probe = probe(fix)
+	verifyCalled := false
+	o.verify = func(context.Context, string, string) (string, error) {
+		verifyCalled = true
+		return "", nil
+	}
+	auto := run(true)
+	if verifyCalled || auto.State != "completed" || auto.RemediationOutcome != "completed" || auto.Verification == nil ||
+		auto.Verification.State != "not_run" || auto.Verification.Eligible || auto.Verification.PatchSHA256 == "" ||
+		auto.Verification.EvidencePath == "" || auto.Verification.FindingID == "" || auto.Launch == nil || auto.Launch.RunID == "" {
+		t.Fatalf("auto remediation without verify: %+v", auto)
+	}
+}
+
+func TestRemediationAutoSelection(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-b", "main")
+	git("remote", "add", "origin", "https://github.com/demo/api")
+	if err := os.WriteFile(filepath.Join(repo, "target.txt"), []byte("original\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("-c", "user.name=F", "-c", "user.email=f@example.test", "commit", "-m", "base")
+	base := git("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(repo, "target.txt"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("-c", "user.name=F", "-c", "user.email=f@example.test", "commit", "-m", "head")
+	head := git("rev-parse", "HEAD")
+
+	ctx := context.Background()
+	ledger, err := OpenLedger(ctx, filepath.Join(t.TempDir(), "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close()
+	id := reviewIdentity{Version: 1, Repo: "demo/api", PR: 3, Head: head, RunID: "review-auto"}
+	medium := reviewFinding{Path: "target.txt", Line: 1, Severity: "medium", Evidence: "Medium issue"}
+	high := reviewFinding{Path: "target.txt", Line: 1, Severity: "high", Evidence: "High issue"}
+	report := reviewReport{id, "findings", []reviewFinding{medium, high}}
+	data, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportPath := filepath.Join(t.TempDir(), "admitted.json")
+	if err := os.WriteFile(reportPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.admitReview(ctx, report, reportPath, base, "dev", "reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	src := activityValue{State: "CHANGES_REQUESTED"}
+	snapshot := prSnapshot{State: "OPEN", Head: head, Items: map[string]activityValue{
+		"review:R1": src,
+		"decision":  {State: "CHANGES_REQUESTED"},
+	}}
+	target := prTarget{HeadRefName: "feature", BaseRefOID: base}
+	target.Author.Login = "dev"
+	job := PRJob{ID: "pr-auto", Action: "remediate", Number: 3, Head: head, Sources: map[string]activityValue{"review:R1": src}, ObservedAt: time.Now().UTC()}
+	o := PRDispatchOptions{Repo: "demo/api", Checkout: repo, DB: filepath.Join(t.TempDir(), "unused.db"), Policy: PRPolicy{Repo: "demo/api", Remediation: &RemediationPolicy{Mode: "auto"}}}
+	ev, comment, err := ledger.selectRemediation(ctx, o, job, target, snapshot)
+	if err != nil {
+		t.Fatalf("selectRemediation: %v", err)
+	}
+	want := newInlineComment(id, high).FindingID
+	if ev == nil || ev.FindingID != want || ev.ReviewRun != id.RunID || ev.Path != "target.txt" || comment.Body != "High issue" {
+		t.Fatalf("auto selection = %+v comment=%+v want=%s", ev, comment, want)
+	}
+	stale := job
+	stale.Head = strings.Repeat("c", 40)
+	if _, _, err := ledger.selectRemediation(ctx, o, stale, target, snapshot); err == nil || !strings.Contains(err.Error(), "stale or mismatched") {
+		t.Fatalf("stale auto selection err = %v", err)
+	}
+	cleanLedger, err := OpenLedger(ctx, filepath.Join(t.TempDir(), "clean.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanLedger.Close()
+	cleanID := id
+	cleanID.RunID = "review-clean"
+	cleanReport := reviewReport{cleanID, "no_findings", []reviewFinding{}}
+	cleanData, _ := json.Marshal(cleanReport)
+	cleanPath := filepath.Join(t.TempDir(), "clean.json")
+	if err := os.WriteFile(cleanPath, cleanData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanLedger.admitReview(ctx, cleanReport, cleanPath, base, "dev", "reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cleanLedger.selectRemediation(ctx, o, job, target, snapshot); err == nil || !strings.Contains(err.Error(), "no accepted findings") {
+		t.Fatalf("no-findings auto selection err = %v", err)
+	}
 }

@@ -95,6 +95,11 @@ func (o PRDispatchOptions) validate() error {
 			return fmt.Errorf("invalid PR worker/model binding")
 		}
 	}
+	if p.Remediation != nil {
+		if err := p.Remediation.validate(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
