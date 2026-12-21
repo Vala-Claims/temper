@@ -8,8 +8,8 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@astrojs/svelte": "^7.2.2",
-    "astro": "^5.16.6",
+    "@astrojs/svelte": "^9.1.7",
+    "astro": "^7.5.2",
     "svelte": "^5.45.6"
   },
   "devDependencies": {
