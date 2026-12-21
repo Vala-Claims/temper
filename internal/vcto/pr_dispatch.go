@@ -286,27 +286,44 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 		// Admit up to the free capacity, oldest first, and run independent PR
 		// jobs concurrently. The atomic serial reservation is the last word
 		// on per-PR serialization and the repository limit across schedulers.
+		// Only a job that actually reserves a slot consumes pass capacity;
+		// ineligible jobs (e.g. author_not_enrolled) return their own state
+		// without starving eligible jobs behind them.
 		free := maxConcurrent - activePRClaims(claims, o.Repo)
+		if free < 0 {
+			free = 0
+		}
 		outcomes := make([]prDecision, len(jobs))
 		failure := make([]error, len(jobs))
 		var wg sync.WaitGroup
+		active := 0
 		for i, j := range jobs {
 			if reserved(j) {
 				outcomes[i] = prDecision{Job: j.ID, Action: j.Action, Number: j.Number, Head: j.Head, State: "already_reserved"}
 				continue
 			}
-			if free <= 0 {
+			if active >= free {
 				outcomes[i] = prDecision{Job: j.ID, Action: j.Action, Number: j.Number, Head: j.Head, State: "capacity_limited"}
 				continue
 			}
-			free--
+			admitted := make(chan bool, 1)
 			wg.Add(1)
 			go func(i int, j PRJob) {
 				defer wg.Done()
 				d := prDecision{Job: j.ID, Action: j.Action, Number: j.Number, Head: j.Head}
-				failure[i] = processPRJob(ctx, o, ledger, claims, loadPool, j, &d)
+				reservedNow := false
+				failure[i] = processPRJob(ctx, o, ledger, claims, loadPool, j, &d, func() {
+					reservedNow = true
+					admitted <- true
+				})
+				if !reservedNow {
+					admitted <- false
+				}
 				outcomes[i] = d
 			}(i, j)
+			if <-admitted {
+				active++
+			}
 		}
 		wg.Wait()
 		for i := range jobs {
@@ -331,7 +348,7 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 		if reserved(j) {
 			d.State = "already_reserved"
 		} else {
-			if err := processPRJob(ctx, o, ledger, claims, loadPool, j, &d); err != nil {
+			if err := processPRJob(ctx, o, ledger, claims, loadPool, j, &d, nil); err != nil {
 				d.State = "error"
 				if errors.Is(err, errIsolationRefused) {
 					d.Reason = err.Error()
@@ -446,7 +463,7 @@ func activePRClaims(claims []DispatchClaim, repo string) int {
 	return n
 }
 
-func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, claims []DispatchClaim, loadPool func() (*prPool, error), j PRJob, d *prDecision) error {
+func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, claims []DispatchClaim, loadPool func() (*prPool, error), j PRJob, d *prDecision, onReserve func()) error {
 	p, s, err := livePR(ctx, o.Repo, j.Number)
 	if err != nil {
 		return err
@@ -651,6 +668,9 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 	if !acquired {
 		d.State, d.Reason = "capacity_limited", serialReason
 		return nil
+	}
+	if onReserve != nil {
+		onReserve()
 	}
 	launched, err := launchDispatch(ctx, ledger, o.Config, dispatchInput{Request: req, Workers: workers.workers}, workers.quota, root, j.ID, worker, o.Policy.Models[worker], goal, false, pr)
 	if err != nil && launched.RunID != "" && (errors.Is(err, errIsolatedWorker) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
