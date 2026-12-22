@@ -71,6 +71,36 @@ func (p *PRMergePolicy) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// mainDeployBlockers prevents merging another PR while a main deployment
+// workflow is still active. The deploy workflow serializes runs, and a new
+// pending run can replace an older pending deploy; wait for completion first.
+func mainDeployBlockers(ctx context.Context, repo string, run func(context.Context, ...string) ([]byte, error)) []string {
+	raw, err := run(ctx, "run", "list", "-R", "github.com/"+repo, "--branch", "main", "--limit", "10",
+		"--json", "databaseId,workflowName,status,conclusion,headSha,displayTitle")
+	if err != nil {
+		return []string{"main deployment status unavailable"}
+	}
+	var runs []struct {
+		DatabaseID   int64  `json:"databaseId"`
+		WorkflowName string `json:"workflowName"`
+		Status       string `json:"status"`
+	}
+	if json.Unmarshal(raw, &runs) != nil {
+		return []string{"invalid main deployment status"}
+	}
+	var out []string
+	for _, r := range runs {
+		if !strings.Contains(strings.ToLower(r.WorkflowName), "deploy") {
+			continue
+		}
+		switch strings.ToLower(r.Status) {
+		case "queued", "pending", "in_progress", "waiting", "requested":
+			out = append(out, fmt.Sprintf("main deployment in progress: %s run %d", r.WorkflowName, r.DatabaseID))
+		}
+	}
+	return out
+}
+
 // PRMergeOptions selects one PR at one exact head behind the opt-in policy.
 type PRMergeOptions struct {
 	Repo, DB, Head string
@@ -171,6 +201,7 @@ func gateProtectedMerge(ctx context.Context, o PRMergeOptions, run func(context.
 	}
 	override := p.AllowAdminOverride && gate.OverrideEligible()
 	blockers := slices.Clone(gate.Blockers)
+	blockers = append(blockers, mainDeployBlockers(ctx, o.Repo, run)...)
 	if override {
 		blockers = slices.DeleteFunc(blockers, func(b string) bool {
 			return b == "GitHub does not report a clean, mergeable pull request" ||

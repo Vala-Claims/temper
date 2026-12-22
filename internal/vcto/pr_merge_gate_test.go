@@ -24,6 +24,7 @@ type mergeFixture struct {
 	verifyOpen   bool
 	verifyFails  bool
 	allowAdmin   bool
+	workflowRuns string
 	mergeCalls   int
 }
 
@@ -39,6 +40,11 @@ func TestPRMergeGate(t *testing.T) {
 	run := func(ctx context.Context, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
+		case args[0] == "run" && args[1] == "list":
+			if f.workflowRuns == "" {
+				return []byte("[]"), nil
+			}
+			return []byte(f.workflowRuns), nil
 		case args[0] == "pr" && args[1] == "view" && strings.Contains(joined, "mergeCommit"):
 			if f.verifyFails {
 				return nil, errors.New("view failed")
@@ -273,6 +279,11 @@ func TestPRMergeGate(t *testing.T) {
 	restoreOverrideFixture := func() {
 		f.decision, f.mergeState, f.reviews, f.allowAdmin = "APPROVED", "", defaultReviews, false
 	}
+	t.Run("main deployment in progress blocks", func(t *testing.T) {
+		f.workflowRuns = `[{"databaseId":9,"workflowName":"Deploy to GCP","status":"in_progress","conclusion":"","headSha":"` + head + `","displayTitle":"deploy"}]`
+		defer func() { f.workflowRuns = "" }()
+		blocked(t, fresh(t), "main deployment in progress")
+	})
 	t.Run("admin override eligible", func(t *testing.T) {
 		f.decision, f.mergeState, f.allowAdmin = "REVIEW_REQUIRED", "BLOCKED", true
 		f.reviews = `[{"id":9,"commit_id":"` + head + `","state":"COMMENTED","author_association":"NONE","submitted_at":"2026-12-19T02:00:00Z","user":{"login":"independent-reviewer","type":"User"}}]`
