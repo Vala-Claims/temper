@@ -17,6 +17,8 @@ func TestGateOpenMerges(t *testing.T) {
 	run := func(_ context.Context, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
+		case args[0] == "run" && args[1] == "list":
+			return []byte("[]"), nil
 		case args[0] == "pr" && args[1] == "list":
 			return []byte(fmt.Sprintf(`[{"number":3,"headRefOid":%q,"baseRefName":"main","state":"OPEN","isDraft":false},{"number":4,"headRefOid":%q,"baseRefName":"main","state":"OPEN","isDraft":false}]`, headA, headB)), nil
 		case args[0] == "pr" && args[1] == "view" && strings.Contains(joined, "mergeCommit"):
