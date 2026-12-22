@@ -79,9 +79,28 @@ func (p *PRMergePolicy) UnmarshalJSON(data []byte) error {
 // mainDeployBlockers prevents merging another PR while a main deployment
 // workflow is still active. The deploy workflow serializes runs, and a new
 // pending run can replace an older pending deploy; wait for completion first.
-func mainDeployBlockers(ctx context.Context, repo string, run func(context.Context, ...string) ([]byte, error)) []string {
-	raw, err := run(ctx, "run", "list", "-R", "github.com/"+repo, "--branch", "main", "--limit", "10",
-		"--json", "databaseId,workflowName,status,conclusion,headSha,displayTitle")
+func mainDeployBlockers(ctx context.Context, repo string, run ghRunner) []string {
+	return deployRunBlockers(ctx, repo, run, "")
+}
+
+// Completed runs can push a pending deploy out of the recent page. Before
+// writing, check each active status directly, then refresh the recent page
+// for runs created or transitioning during those reads.
+func finalDeployBlockers(ctx context.Context, repo string, run ghRunner) []string {
+	for _, status := range []string{"requested", "waiting", "pending", "queued", "in_progress"} {
+		if blockers := deployRunBlockers(ctx, repo, run, status); len(blockers) > 0 {
+			return blockers
+		}
+	}
+	return mainDeployBlockers(ctx, repo, run)
+}
+
+func deployRunBlockers(ctx context.Context, repo string, run ghRunner, status string) []string {
+	args := []string{"run", "list", "-R", "github.com/" + repo, "--branch", "main", "--limit", "100", "--json", "databaseId,workflowName,status"}
+	if status != "" {
+		args = append(args, "--status", status)
+	}
+	raw, err := run(ctx, args...)
 	if err != nil {
 		return []string{"main deployment status unavailable"}
 	}
@@ -90,18 +109,23 @@ func mainDeployBlockers(ctx context.Context, repo string, run func(context.Conte
 		WorkflowName string `json:"workflowName"`
 		Status       string `json:"status"`
 	}
-	if json.Unmarshal(raw, &runs) != nil {
+	if json.Unmarshal(raw, &runs) != nil || runs == nil {
 		return []string{"invalid main deployment status"}
 	}
 	var out []string
 	for _, r := range runs {
-		if !strings.Contains(strings.ToLower(r.WorkflowName), "deploy") {
+		if strings.EqualFold(r.Status, "completed") {
 			continue
 		}
-		switch strings.ToLower(r.Status) {
-		case "queued", "pending", "in_progress", "waiting", "requested":
+		if strings.TrimSpace(r.WorkflowName) == "" || r.Status == "" {
+			return []string{"invalid main deployment status"}
+		}
+		if strings.Contains(strings.ToLower(r.WorkflowName), "deploy") {
 			out = append(out, fmt.Sprintf("main deployment in progress: %s run %d", r.WorkflowName, r.DatabaseID))
 		}
+	}
+	if status != "" && len(runs) >= 100 && len(out) == 0 {
+		return []string{"incomplete main deployment status: too many " + status + " runs"}
 	}
 	return out
 }
@@ -200,22 +224,21 @@ func GateProtectedMerge(ctx context.Context, o PRMergeOptions) (PRMergeReport, e
 	return gateProtectedMerge(ctx, o, run)
 }
 
-func gateProtectedMerge(ctx context.Context, o PRMergeOptions, run func(context.Context, ...string) ([]byte, error)) (PRMergeReport, error) {
+func gateProtectedMerge(ctx context.Context, o PRMergeOptions, run ghRunner) (out PRMergeReport, err error) {
+	if o.PR < 1 || !gitHubHead.MatchString(o.Head) {
+		return out, fmt.Errorf("require a PR and exact head")
+	}
+	pass, err := beginMergePass(ctx, o.Repo, o.DB, o.Policy, o.Apply)
+	if err != nil {
+		return out, err
+	}
+	defer pass.close(&err)
+	return pass.gate(ctx, o, run)
+}
+
+func (pass *mergePass) gate(ctx context.Context, o PRMergeOptions, run ghRunner) (PRMergeReport, error) {
 	var out PRMergeReport
-	p := o.Policy
-	if !p.AllowMerge || !strings.EqualFold(p.Repo, o.Repo) || len(p.Branches) == 0 ||
-		o.PR < 1 || !gitHubHead.MatchString(o.Head) {
-		return out, fmt.Errorf("require an enrolled repository, PR, exact head, approved base branches and allow_merge")
-	}
-	scope, err := Enroll([]string{o.Repo}, []string{"pr-merge"})
-	if err != nil {
-		return out, err
-	}
-	l, err := publicationLedger(o.DB, o.Apply)
-	if err != nil {
-		return out, err
-	}
-	defer l.Close()
+	p, l, scope := o.Policy, pass.ledger, pass.scope
 	now := time.Now()
 	pauses, err := l.readPauses(ctx, now)
 	if err != nil {
@@ -329,15 +352,31 @@ func gateProtectedMerge(ctx context.Context, o PRMergeOptions, run func(context.
 			return out, fmt.Errorf("independent review evidence changed before the merge; rerun the preview")
 		}
 	}
-	claimed, err := l.ClaimAction(ctx, scope, key, "controller", now.Add(10*time.Minute))
-	if err != nil {
-		return out, err
+	// The last GitHub read must be deploy status, after the final review
+	// inspection. Do not consume a durable PR claim on a preflight refusal.
+	beforeWrite := func() error {
+		if pass.owner == "" || pass.attempted {
+			return fmt.Errorf("merge requires an unused repository merge lock")
+		}
+		if busy := finalDeployBlockers(ctx, o.Repo, run); len(busy) > 0 {
+			out.Ready, out.Blockers = false, busy
+			return fmt.Errorf("merge blocked: %s", strings.Join(busy, "; "))
+		}
+		claimed, err := l.ClaimAction(ctx, scope, key, "controller", time.Now().Add(10*time.Minute))
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			return fmt.Errorf("merge already attempted; inspect the pull request and the ledger before retrying")
+		}
+		pass.attempted = true
+		return nil
 	}
-	if !claimed {
-		return out, fmt.Errorf("merge already attempted; inspect the pull request and the ledger before retrying")
-	}
-	sha, err := protectedMergeWithAdmin(ctx, o.Repo, o.PR, o.Head, o.Bots, override, run)
+	sha, err := protectedMergeWithAdmin(ctx, o.Repo, o.PR, o.Head, o.Bots, override, run, beforeWrite)
 	if err != nil {
+		if !pass.attempted {
+			return out, err
+		}
 		return out, fmt.Errorf("merge unverified; claim retained for inspection: %w", err)
 	}
 	if ok, err := l.FinishAction(ctx, scope, key, "controller", sha); err != nil || !ok {

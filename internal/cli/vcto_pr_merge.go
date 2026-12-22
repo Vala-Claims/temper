@@ -73,7 +73,7 @@ func vctoPRMergeCmd() *cobra.Command {
 	flags.StringVar(&policy, "policy", "", "operator-owned merge policy outside any checkout")
 	flags.StringSliceVar(&o.Bots, "trusted-bot", nil, "explicit GitHub bot login allowed to qualify (repeatable)")
 	flags.BoolVar(&o.Apply, "apply", false, "squash-merge at the pinned head after all gates pass")
-	flags.BoolVar(&open, "open", false, "scan all open PRs in the repository instead of one --pr/--head (preview, or merge Ready PRs with --apply)")
+	flags.BoolVar(&open, "open", false, "scan open PRs instead of one --pr/--head (preview, or attempt at most one ready PR with --apply)")
 	flags.IntVar(&maxPRs, "max-prs", 25, "maximum open PRs to scan with --open (1-100)")
 	_ = cmd.MarkFlagRequired("policy")
 	return cmd
