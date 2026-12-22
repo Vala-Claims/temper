@@ -94,4 +94,93 @@ func TestGateOpenMerges(t *testing.T) {
 	if len(mergeCalls) != 1 || !strings.Contains(mergeCalls[0], "--admin") || !strings.Contains(mergeCalls[0], "--squash") || !strings.Contains(mergeCalls[0], "--match-head-commit "+headA) {
 		t.Fatalf("merge calls = %v", mergeCalls)
 	}
+
+	for _, uncertain := range []bool{false, true} {
+		t.Run(fmt.Sprintf("two ready PRs uncertain=%t", uncertain), func(t *testing.T) {
+			opts := o
+			opts.DB = filepath.Join(t.TempDir(), "ledger.db")
+			ledger, err := OpenLedger(t.Context(), opts.DB)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ledger.Close()
+			calls := 0
+			both := func(ctx context.Context, args ...string) ([]byte, error) {
+				if args[0] == "api" && strings.Contains(strings.Join(args, " "), "/pulls/4/reviews") {
+					return []byte(`[[{"id":2,"commit_id":"` + headB + `","state":"COMMENTED","author_association":"NONE","submitted_at":"2026-12-19T00:00:00Z","user":{"login":"reviewer","type":"User"}}]]`), nil
+				}
+				if args[0] == "pr" && args[1] == "merge" {
+					calls++
+					if uncertain {
+						merged[3] = false
+						return nil, context.DeadlineExceeded
+					}
+				}
+				return run(ctx, args...)
+			}
+			want := "merged"
+			if uncertain {
+				want = "error"
+			}
+			reports, err := gateOpenMerges(t.Context(), opts, both)
+			if err != nil || len(reports) != 2 || reports[0].State != want || !reports[1].Ready || reports[1].State != "deferred" || calls != 1 {
+				t.Fatalf("reports=%+v calls=%d err=%v", reports, calls, err)
+			}
+		})
+	}
+}
+
+func TestConcurrentMergeScans(t *testing.T) {
+	ctx := t.Context()
+	db := filepath.Join(t.TempDir(), "ledger.db")
+	l, err := OpenLedger(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	o := OpenMergeOptions{Repo: "demo/api", DB: db, Apply: true,
+		Policy: PRMergePolicy{Repo: "demo/api", Branches: []string{"main"}, AllowMerge: true}}
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := gateOpenMerges(ctx, o, func(ctx context.Context, args ...string) ([]byte, error) {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return nil, context.Canceled
+		})
+		done <- err
+	}()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("first scan failed before listing PRs: %v", err)
+	}
+	list := func(context.Context, ...string) ([]byte, error) { return []byte("[]"), nil }
+	other := o
+	other.Repo = "Demo/API"
+	if _, err := gateOpenMerges(ctx, other, list); err == nil || !strings.Contains(err.Error(), "merge lock") {
+		t.Errorf("competing scan: %v", err)
+	}
+	pinned := PRMergeOptions{Repo: o.Repo, DB: db, PR: 9, Head: strings.Repeat("a", 40), Policy: o.Policy, Apply: true}
+	if _, err := gateProtectedMerge(ctx, pinned, list); err == nil || !strings.Contains(err.Error(), "merge lock") {
+		t.Errorf("competing pinned merge: %v", err)
+	}
+	other.Apply = false
+	if _, err := gateOpenMerges(ctx, other, list); err != nil {
+		t.Errorf("preview blocked: %v", err)
+	}
+	other.Repo, other.Policy.Repo, other.Apply = "demo/web", "demo/web", true
+	if _, err := gateOpenMerges(ctx, other, list); err != nil {
+		t.Errorf("other repository blocked: %v", err)
+	}
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("missing list error")
+	}
+	if _, err := gateOpenMerges(ctx, o, list); err != nil {
+		t.Fatalf("lock not released after list error: %v", err)
+	}
 }

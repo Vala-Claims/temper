@@ -843,12 +843,20 @@ weakened branch protection, no automatic Linear closure (merged-close is the sep
 
 `temper vcto pr-merge --open` lists the repository's open pull requests and runs
 each one at its current exact head through the same policy/review/evidence gate.
-Preview is read-only; `--apply` merges only reports with `ready: true`, skips
-blocked PRs, and reports per-PR errors without stopping the scan. The operator
-timer on runner runs this every 2 minutes against `pr-merge.json`, so a PR that
-passes all checks and has a current-head review is merged automatically under
-the configured `allow_admin_override` policy. Remove the timer or set
-`allow_merge: false` to stop automatic merges.
+Preview is read-only. `--open --apply` skips blocked PRs and attempts at most
+one ready PR per pass, even if GitHub times out. The scan still reports per-PR
+errors and marks later ready PRs `deferred` for the next pass. Immediately
+before sending the pinned merge, Temper checks active `main` runs by status
+and refreshes recent runs. A pending or running deploy, unavailable status,
+or incomplete active-run listing blocks the write, even with admin override.
+
+Use the same private ledger for all scanners and pinned `pr-merge --apply`
+commands. They share a per-repository `merge-lock` for the whole pass. A
+competing apply refuses rather than waiting on stale state. After a crash,
+confirm no apply is running and reconcile GitHub's merge and deployment state
+before clearing an orphaned lock. Do not remove per-PR merge receipts or
+unverified claims. The runner timer scans every 2 minutes using `pr-merge.json`;
+remove the timer or set `allow_merge: false` to stop automatic merges.
 
 #### Merge-conflict resolution
 

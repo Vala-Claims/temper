@@ -343,6 +343,27 @@ func TestPRMergeGate(t *testing.T) {
 		}
 	})
 
+	t.Run("pending deploy after final review blocks without claiming", func(t *testing.T) {
+		o := fresh(t)
+		o.Apply = true
+		checks, calls := 0, f.mergeCalls
+		late := func(ctx context.Context, args ...string) ([]byte, error) {
+			if args[0] == "pr" && args[1] == "checks" {
+				checks++
+			}
+			if checks >= 2 && args[0] == "run" {
+				return []byte(`[{"databaseId":10,"workflowName":"Deploy production","status":"pending"}]`), nil
+			}
+			return run(ctx, args...)
+		}
+		r, err := gateProtectedMerge(t.Context(), o, late)
+		if err == nil || !strings.Contains(err.Error(), "Deploy production") || r.Ready || f.mergeCalls != calls {
+			t.Fatalf("late deploy: %+v err=%v calls=%d", r, err, f.mergeCalls)
+		}
+		if r, err := gate(o, true); err != nil || r.State != "merged" || f.mergeCalls != calls+1 {
+			t.Fatalf("retry after deploy: %+v err=%v calls=%d", r, err, f.mergeCalls)
+		}
+	})
 	t.Run("main deployment in progress blocks", func(t *testing.T) {
 		f.workflowRuns = `[{"databaseId":9,"workflowName":"Deploy to GCP","status":"in_progress","conclusion":"","headSha":"` + head + `","displayTitle":"deploy"}]`
 		defer func() { f.workflowRuns = "" }()
@@ -415,4 +436,30 @@ func TestPRMergeGate(t *testing.T) {
 			t.Fatalf("unverified merge accepted: %v", err)
 		}
 	})
+}
+
+func TestMergeDeployStatusCoverage(t *testing.T) {
+	for _, status := range []string{"pending", "in_progress", "queued", "waiting", "requested"} {
+		t.Run(status, func(t *testing.T) {
+			run := func(_ context.Context, args ...string) ([]byte, error) {
+				cmd := strings.Join(args, " ")
+				if !strings.Contains(cmd, "--branch main ") {
+					t.Fatalf("unscoped query: %s", cmd)
+				}
+				if strings.Contains(cmd, "--status "+status) {
+					return []byte(fmt.Sprintf(`[{"databaseId":7,"workflowName":"Deploy API","status":%q}]`, status)), nil
+				}
+				return []byte(`[]`), nil // not in the recent runs
+			}
+			if got := finalDeployBlockers(t.Context(), "demo/api", run); len(got) != 1 || !strings.Contains(got[0], "Deploy API run 7") {
+				t.Fatalf("missed %s deployment: %v", status, got)
+			}
+		})
+	}
+	for _, raw := range []string{"null", `[{}]`, `[`, `[` + strings.Repeat(`{"workflowName":"CI","status":"queued"},`, 99) + `{"workflowName":"CI","status":"queued"}]`} {
+		run := func(context.Context, ...string) ([]byte, error) { return []byte(raw), nil }
+		if got := finalDeployBlockers(t.Context(), "demo/api", run); len(got) == 0 {
+			t.Fatal("incomplete deploy status was treated as idle")
+		}
+	}
 }

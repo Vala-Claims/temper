@@ -136,13 +136,13 @@ func ProtectedMerge(ctx context.Context, repo string, number int, head string, b
 }
 
 func protectedMerge(ctx context.Context, repo string, number int, head string, bots []string, run func(context.Context, ...string) ([]byte, error)) (string, error) {
-	return protectedMergeWithAdmin(ctx, repo, number, head, bots, false, run)
+	return protectedMergeWithAdmin(ctx, repo, number, head, bots, false, run, nil)
 }
 
 // protectedMergeWithAdmin executes the protected squash merge. When admin is
 // true it passes --admin only after the caller opted into the override and the
 // gate's override conditions remain true; the head is always pinned.
-func protectedMergeWithAdmin(ctx context.Context, repo string, number int, head string, bots []string, admin bool, run func(context.Context, ...string) ([]byte, error)) (string, error) {
+func protectedMergeWithAdmin(ctx context.Context, repo string, number int, head string, bots []string, admin bool, run ghRunner, beforeWrite func() error) (string, error) {
 	if !gitHubHead.MatchString(head) {
 		return "", fmt.Errorf("an exact expected head SHA is required")
 	}
@@ -164,6 +164,11 @@ func protectedMergeWithAdmin(ctx context.Context, repo string, number int, head 
 	args := []string{"pr", "merge", n, "-R", "github.com/" + repo, "--squash", "--match-head-commit", head}
 	if admin {
 		args = append(args, "--admin")
+	}
+	if beforeWrite != nil {
+		if err := beforeWrite(); err != nil {
+			return "", err
+		}
 	}
 	_, mergeErr := run(ctx, args...)
 	raw, err := run(ctx, "pr", "view", n, "-R", "github.com/"+repo, "--json", "number,state,headRefOid,mergedAt,mergeCommit")
