@@ -587,6 +587,28 @@ Fixtures to replay before a canary live in `internal/vcto` (`TestPRRouteCoalesce
 and `internal/prsandbox` (`TestWorkerTools`); they use read-only fake `gh`/model
 fixtures and assert no comment/check content leaks into decision output.
 
+#### Review-comment remediation and thread resolution
+
+`temper vcto pr-comment-fix` handles one actionable review comment/suggestion
+end to end, without posting a "working on it" comment (which would re-trigger
+classify). Create an operator-owned `0600` policy outside the checkout:
+
+```json
+{"repo":"example/service","authors":["trusted-builder"],"branches":["dev/demo-fix"],
+ "allow_fix":true,"allow_resolve":true,"model":"spark/qwen4-35b-a3b",
+ "spark_origin":"https://spark.example.org","verify":"grep -Fxq fixed path/to/file","worker":"runner-omp"}
+```
+
+Preview with `--pr N --comment <review-comment-node-id>`; preview is read-only.
+With `--apply` the controller reacts 👀 on the comment, launches one isolated
+OMP worker (read/edit/write/grep/glob, auto-approve, 15m max-time) in a fresh
+detached worktree, requires a Markdown report, and rejects changes outside the
+comment's path. It runs the policy `verify` check, writes push-eligible
+remediation evidence, pushes only through the existing fast-forward `pr-push`
+gate, and resolves the review thread via GraphQL only after the pushed SHA is
+verified. Verification/push failures leave the thread unresolved; the command
+never posts a reply or code suggestion comment.
+
 #### Isolated-worktree remediation
 
 For a `remediate` job, the dispatcher launches an independent worker at the live
