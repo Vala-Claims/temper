@@ -107,8 +107,15 @@ func inspectReviewGate(ctx context.Context, repo string, number int, bots []stri
 	}
 	checkRaw, checkErr := run(ctx, "pr", "checks", strconv.Itoa(number), "-R", "github.com/"+repo, "--required", "--json", "name,bucket,state,workflow")
 	var checks []requiredCheck
-	if checkErr != nil || json.Unmarshal(checkRaw, &checks) != nil {
+	if checkErr != nil || json.Unmarshal(checkRaw, &checks) != nil || len(checks) == 0 {
+		// Repository rulesets may not declare required status checks. In that
+		// case --required errors or returns nothing; fall back to all checks so
+		// a green PR is not permanently blocked as "required checks missing".
+		checkRaw, checkErr = run(ctx, "pr", "checks", strconv.Itoa(number), "-R", "github.com/"+repo, "--json", "name,bucket,state,workflow")
 		checks = nil
+		if checkErr != nil || json.Unmarshal(checkRaw, &checks) != nil {
+			checks = nil
+		}
 	}
 	last, err := read()
 	if err != nil {
@@ -180,7 +187,9 @@ func evaluateReviewGate(out *ReviewGate, p reviewPR, reviews []githubReview, che
 		out.Blockers = append(out.Blockers, "required checks missing or unavailable")
 	}
 	for _, c := range checks {
-		if c.Name == "" || c.Bucket != "pass" || c.State != "SUCCESS" {
+		ok := c.Bucket == "pass" && (c.State == "SUCCESS" || c.State == "NEUTRAL" || c.State == "SKIPPED")
+		ok = ok || (c.Bucket == "skipping" && c.State == "SKIPPED")
+		if c.Name == "" || !ok {
 			checksGreen = false
 			out.Blockers = append(out.Blockers, "required check is not successful: "+c.Name)
 		}
