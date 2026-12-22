@@ -73,6 +73,7 @@ func TestPRCommentFixPolicyValidation(t *testing.T) {
 		Repo: "demo/api", Authors: []string{"dev"}, Branches: []string{"fix/a"},
 		AllowFix: true, AllowResolve: true, Model: "spark/qwen4-35b-a3b",
 		SparkOrigin: "https://spark.example.org", Verify: "test -s file.go", Worker: "r516-omp",
+		Commenters: []string{"github-code-quality[bot]"},
 	}
 	if err := valid.validate(); err != nil {
 		t.Fatalf("valid policy: %v", err)
@@ -142,5 +143,17 @@ func TestCommentFixChangedFiles(t *testing.T) {
 	}
 	if err := commentFixChangedFiles(context.Background(), dir, head, "file.go"); err == nil {
 		t.Fatal("extra untracked file accepted")
+	}
+}
+
+func TestCommentFixAllowlists(t *testing.T) {
+	if !commentBranchAllowed([]string{"*"}, "any-branch") || commentBranchAllowed([]string{"fix/a"}, "fix/b") || !commentBranchAllowed([]string{"fix/a"}, "fix/a") {
+		t.Fatal("branch allowlist/wildcard mismatch")
+	}
+	if got := pushBranches([]string{"*"}, "fix/a"); len(got) != 1 || got[0] != "fix/a" {
+		t.Fatalf("wildcard push branches = %v", got)
+	}
+	if !commenterAllowed([]string{"github-code-quality[bot]"}, "GitHub-Code-Quality[bot]") || commenterAllowed([]string{"github-code-quality[bot]"}, "human") {
+		t.Fatal("commenter allowlist mismatch")
 	}
 }

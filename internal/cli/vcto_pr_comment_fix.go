@@ -16,6 +16,7 @@ import (
 func vctoPRCommentFixCmd() *cobra.Command {
 	var o vcto.PRCommentFixOptions
 	var policy string
+	var open bool
 	cmd := &cobra.Command{
 		Use:   "pr-comment-fix",
 		Short: "Fix one review comment/suggestion in an isolated worker, push it and resolve the thread",
@@ -45,6 +46,19 @@ func vctoPRCommentFixCmd() *cobra.Command {
 			o.Repo = target.Repo
 			ctx, cancel := context.WithTimeout(cmd.Context(), 20*time.Minute)
 			defer cancel()
+			if open {
+				out, err := vcto.FixNextReviewComment(ctx, o)
+				if err != nil {
+					if out.State != "" {
+						_ = json.NewEncoder(cmd.OutOrStdout()).Encode(out)
+					}
+					return err
+				}
+				return json.NewEncoder(cmd.OutOrStdout()).Encode(out)
+			}
+			if o.PR < 1 || o.Comment == "" {
+				return fmt.Errorf("--pr and --comment are required unless --open is set")
+			}
 			out, err := vcto.FixReviewComment(ctx, o)
 			if err != nil {
 				if out.State != "" {
@@ -63,7 +77,8 @@ func vctoPRCommentFixCmd() *cobra.Command {
 	flags.StringVar(&o.DB, "db", vcto.DefaultLedgerPath, "existing shared VCTO ledger")
 	flags.StringVar(&policy, "policy", "", "operator-owned comment-fix policy outside the checkout")
 	flags.BoolVar(&o.Apply, "apply", false, "run the isolated worker, verify, push and resolve the thread")
-	for _, name := range []string{"pr", "comment", "checkout", "policy"} {
+	flags.BoolVar(&open, "open", false, "scan open PRs for the first unresolved review comment from an allowed commenter")
+	for _, name := range []string{"checkout", "policy"} {
 		_ = cmd.MarkFlagRequired(name)
 	}
 	return cmd

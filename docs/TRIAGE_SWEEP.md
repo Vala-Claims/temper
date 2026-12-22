@@ -609,6 +609,13 @@ gate, and resolves the review thread via GraphQL only after the pushed SHA is
 verified. Verification/push failures leave the thread unresolved; the command
 never posts a reply or code suggestion comment.
 
+For unattended scanning, the policy may list approved `commenters` (for example
+`github-code-quality[bot]`) and use `"branches":["*"]` (the actual PR branch is
+still passed to the push gate, which rejects default and protected branches).
+`temper vcto pr-comment-fix --open --apply` scans open PRs and processes the
+first unresolved non-outdated comment authored by an allowed commenter; run it
+on a timer (5-minute cadence) after previewing once.
+
 #### Isolated-worktree remediation
 
 For a `remediate` job, the dispatcher launches an independent worker at the live
