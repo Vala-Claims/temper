@@ -80,6 +80,21 @@ For an always-on host, install the [watch service](TRIAGE_SWEEP.md#fast-github-p
 and optionally [preview jobs when the checkpoint changes](TRIAGE_SWEEP.md#pr-event-dispatch-optional-preview-first).
 A selected worker is a proposal, not a running agent. Neither service requires the desktop app.
 
+## Get alerted when the automation stalls
+
+Preview the unattended conditions — blocked pull requests, stuck workers, failed
+deployments and a stopped scanner — without sending anything:
+
+```bash
+temper vcto alerts --repo OWNER/REPO --state ~/.config/temper/vcto/pr-watch.json \
+  --db ~/.config/temper/vcto/vcto.db --policy ~/.config/temper/vcto/alert-policy.json
+```
+
+Preview writes nothing and sends nothing. Adding `--apply` delivers one Slack or
+Telegram message per condition and records the incident in the shared ledger, so
+a repeated scan stays quiet. Copy `deploy/alert-policy.example.json`, name a
+destination, and see [the alert runbook](TRIAGE_SWEEP.md#unattended-condition-alerts).
+
 ## Preview hourly triage on Linux
 
 1. On the Linux host, check `temper vcto triage sweep --help`. If the command is missing, install a build that includes it. Connect Linear on that host under the service account; a Mac login is not shared.

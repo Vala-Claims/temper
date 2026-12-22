@@ -147,6 +147,11 @@ func pollPRs(ctx context.Context, repo, path string, out io.Writer, run activity
 	if err := json.NewEncoder(out).Encode(r); err != nil {
 		return fmt.Errorf("write PR report: %w", err)
 	}
+	// A successful poll is recorded even when nothing changed, so a quiet
+	// repository can still prove the scanner is alive.
+	if err := writeHeartbeat(path, repo, r.ObservedAt); err != nil {
+		return fmt.Errorf("write watcher heartbeat: %w", err)
+	}
 	if !baseline && len(r.Changes) == 0 {
 		return nil
 	}

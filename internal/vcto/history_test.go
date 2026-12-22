@@ -174,7 +174,7 @@ PRAGMA user_version=1;`); err != nil {
 	}
 	defer ledger.Close()
 	var version int
-	if err := ledger.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 4 {
+	if err := ledger.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 5 {
 		t.Fatalf("migration version: %d %v", version, err)
 	}
 	scope, err := Enroll([]string{"demo/api"}, []string{"team-id"})

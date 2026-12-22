@@ -80,16 +80,26 @@ func migrateLedger(ctx context.Context, db *sql.DB) error {
 CREATE TABLE action_journal (scope TEXT NOT NULL, action_key TEXT NOT NULL, owner TEXT NOT NULL, lease_until_ns INTEGER NOT NULL, outcome TEXT NOT NULL DEFAULT '', created_ns INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (scope,action_key));
 CREATE TABLE snapshot_history (bucket_ns INTEGER NOT NULL, scope TEXT NOT NULL, generated_ns INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (scope, bucket_ns));
 CREATE TABLE pauses (pause_scope TEXT NOT NULL, target TEXT NOT NULL, until_ns INTEGER NOT NULL, reason TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '', created_ns INTEGER NOT NULL, PRIMARY KEY (pause_scope, target));
-PRAGMA user_version=4;`); err != nil {
+CREATE TABLE alert_state (scope TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, first_seen_ns INTEGER NOT NULL DEFAULT 0, last_notified_ns INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, notified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (scope, kind, subject));
+PRAGMA user_version=5;`); err != nil {
 			return err
 		}
-	case 1, 2, 3, 4:
+	case 1, 2, 3, 4, 5:
 		var tables int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('observations','action_journal')`).Scan(&tables); err != nil {
 			return err
 		}
 		if tables != 2 {
 			return fmt.Errorf("not a VCTO ledger")
+		}
+		if version >= 5 {
+			var tables int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('observations','action_journal','alert_state')`).Scan(&tables); err != nil {
+				return err
+			}
+			if tables != 3 {
+				return fmt.Errorf("not a VCTO ledger")
+			}
 		}
 		if version == 1 {
 			// Upgrade in place: existing reservations and journal survive.
@@ -106,10 +116,19 @@ PRAGMA user_version=4;`); err != nil {
 		if version < 4 {
 			// claim creation timestamps make held-since honest; claims
 			// written before this migration read as zero (unknown).
-			if _, err := tx.ExecContext(ctx, `ALTER TABLE action_journal ADD COLUMN created_ns INTEGER NOT NULL DEFAULT 0;
-PRAGMA user_version=4;`); err != nil {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE action_journal ADD COLUMN created_ns INTEGER NOT NULL DEFAULT 0;`); err != nil {
 				return err
 			}
+		}
+		if version < 5 {
+			// alert incidents are durable so a repeated scan does not
+			// re-notify and a verified recovery allows a later recurrence.
+			if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS alert_state (scope TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, first_seen_ns INTEGER NOT NULL DEFAULT 0, last_notified_ns INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, notified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (scope, kind, subject));`); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=5;`); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("unsupported VCTO ledger version %d", version)
