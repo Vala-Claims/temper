@@ -16,6 +16,8 @@ import (
 func vctoPRMergeCmd() *cobra.Command {
 	var o vcto.PRMergeOptions
 	var policy string
+	var open bool
+	var maxPRs int
 	cmd := &cobra.Command{
 		Use:   "pr-merge",
 		Short: "Preview or apply one policy-gated, evidence-bound PR merge",
@@ -40,6 +42,20 @@ func vctoPRMergeCmd() *cobra.Command {
 				return err
 			}
 			o.Repo = target.Repo
+			if open {
+				ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Minute)
+				defer cancel()
+				reports, err := vcto.GateOpenMerges(ctx, vcto.OpenMergeOptions{Repo: o.Repo, DB: o.DB, Policy: o.Policy, Bots: o.Bots, Apply: o.Apply, MaxPRs: maxPRs})
+				if err != nil {
+					return err
+				}
+				enc := json.NewEncoder(cmd.OutOrStdout())
+				enc.SetIndent("", "  ")
+				return enc.Encode(reports)
+			}
+			if o.PR < 1 || o.Head == "" {
+				return fmt.Errorf("--pr and --head are required unless --open is set")
+			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
 			defer cancel()
 			out, err := vcto.GateProtectedMerge(ctx, o)
@@ -57,8 +73,8 @@ func vctoPRMergeCmd() *cobra.Command {
 	flags.StringVar(&policy, "policy", "", "operator-owned merge policy outside any checkout")
 	flags.StringSliceVar(&o.Bots, "trusted-bot", nil, "explicit GitHub bot login allowed to qualify (repeatable)")
 	flags.BoolVar(&o.Apply, "apply", false, "squash-merge at the pinned head after all gates pass")
-	for _, name := range []string{"pr", "head", "policy"} {
-		_ = cmd.MarkFlagRequired(name)
-	}
+	flags.BoolVar(&open, "open", false, "scan all open PRs in the repository instead of one --pr/--head (preview, or merge Ready PRs with --apply)")
+	flags.IntVar(&maxPRs, "max-prs", 25, "maximum open PRs to scan with --open (1-100)")
+	_ = cmd.MarkFlagRequired("policy")
 	return cmd
 }
