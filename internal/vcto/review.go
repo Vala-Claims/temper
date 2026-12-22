@@ -34,14 +34,26 @@ type requiredCheck struct{ Name, Bucket, State, Workflow string }
 
 // ReviewGate reports observed readiness, not authorization to merge.
 type ReviewGate struct {
-	Repo        string   `json:"repo"`
-	Number      int      `json:"number"`
-	Head        string   `json:"head"`
-	Base        string   `json:"base"`
-	Ready       bool     `json:"ready"`
-	NeedsReview bool     `json:"needs_review"`
-	Approvals   []string `json:"current_head_approvals"`
-	Blockers    []string `json:"blockers"`
+	Repo             string   `json:"repo"`
+	Number           int      `json:"number"`
+	Head             string   `json:"head"`
+	Base             string   `json:"base"`
+	Ready            bool     `json:"ready"`
+	NeedsReview      bool     `json:"needs_review"`
+	Approvals        []string `json:"current_head_approvals"`
+	Blockers         []string `json:"blockers"`
+	Reviewed         bool     `json:"reviewed"`
+	Mergeable        bool     `json:"mergeable"`
+	ChecksGreen      bool     `json:"checks_green"`
+	ChangesRequested bool     `json:"changes_requested,omitempty"`
+}
+
+// OverrideEligible reports whether the operator-configured admin override
+// conditions hold: the PR is mergeable with no conflict, all required checks
+// passed, at least one non-author review exists at the current head, and no
+// unresolved change request remains. It never grants permission by itself.
+func (g ReviewGate) OverrideEligible() bool {
+	return g.Mergeable && g.ChecksGreen && g.Reviewed && !g.ChangesRequested
 }
 
 // InspectReviewGate reads GitHub only; it never posts, approves, or merges.
@@ -111,6 +123,7 @@ func inspectReviewGate(ctx context.Context, repo string, number int, bots []stri
 }
 
 func evaluateReviewGate(out *ReviewGate, p reviewPR, reviews []githubReview, checks []requiredCheck, bots []string) {
+	out.Mergeable = p.Mergeable == "MERGEABLE" && (p.MergeStateStatus == "CLEAN" || p.MergeStateStatus == "BLOCKED")
 	if p.MergeStateStatus != "CLEAN" || p.Mergeable != "MERGEABLE" {
 		out.Blockers = append(out.Blockers, "GitHub does not report a clean, mergeable pull request")
 	}
@@ -118,10 +131,14 @@ func evaluateReviewGate(out *ReviewGate, p reviewPR, reviews []githubReview, che
 		out.Blockers = append(out.Blockers, "GitHub review requirements are not satisfied")
 	}
 	latest := map[string]githubReview{}
+	reviewedHead := false
 	for _, r := range reviews {
 		login := strings.ToLower(r.User.Login)
 		if login == "" || strings.EqualFold(login, p.Author.Login) || r.Submitted.IsZero() {
 			continue
+		}
+		if r.Commit == p.HeadRefOid && (r.State == "APPROVED" || r.State == "COMMENTED" || r.State == "CHANGES_REQUESTED") {
+			reviewedHead = true
 		}
 		switch r.State {
 		case "APPROVED", "CHANGES_REQUESTED", "DISMISSED":
@@ -132,6 +149,7 @@ func evaluateReviewGate(out *ReviewGate, p reviewPR, reviews []githubReview, che
 			latest[login] = r
 		}
 	}
+	out.Reviewed = reviewedHead
 	changesRequested := p.ReviewDecision == "CHANGES_REQUESTED"
 	for login, r := range latest {
 		if r.State == "CHANGES_REQUESTED" {
@@ -151,19 +169,23 @@ func evaluateReviewGate(out *ReviewGate, p reviewPR, reviews []githubReview, che
 		}
 		out.Approvals = append(out.Approvals, login)
 	}
+	out.ChangesRequested = changesRequested
 	slices.Sort(out.Approvals)
 	out.NeedsReview = len(out.Approvals) == 0 && !changesRequested
 	if len(out.Approvals) == 0 {
 		out.Blockers = append(out.Blockers, "no qualifying independent approval on the current head")
 	}
+	checksGreen := len(checks) > 0
 	if len(checks) == 0 {
 		out.Blockers = append(out.Blockers, "required checks missing or unavailable")
 	}
 	for _, c := range checks {
 		if c.Name == "" || c.Bucket != "pass" || c.State != "SUCCESS" {
+			checksGreen = false
 			out.Blockers = append(out.Blockers, "required check is not successful: "+c.Name)
 		}
 	}
+	out.ChecksGreen = checksGreen
 	slices.Sort(out.Blockers)
 	out.Ready = len(out.Blockers) == 0
 }

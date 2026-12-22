@@ -746,13 +746,21 @@ Out of scope: no automatic thread resolution, GitHub approvals or merges.
 
 `pr-merge` composes the existing GitHub review gate with a repository opt-in,
 controller-admitted independent review evidence, an unpaused ledger and an
-exact head SHA. It defaults to preview, never bypasses branch protection and
-offers no override. Create a `0600` operator policy outside any checkout, e.g.
+exact head SHA. It defaults to preview and never passes `--admin` by default.
+Create a `0600` operator policy outside any checkout, e.g.
 `~/.config/temper/vcto/pr-merge.json`:
 
 ```json
 {"repo":"example/service","branches":["main"],"allow_merge":true}
 ```
+
+An explicit `"allow_admin_override": true` opts into the operator override:
+Temper may pass `gh pr merge --admin --squash --match-head-commit` only when the
+PR is mergeable without conflicts, all required checks passed, at least one
+non-author review exists at the current head (COMMENTED or APPROVED), and no
+unresolved CHANGES_REQUESTED review remains. Missing/stale independent Temper
+review evidence is waived in this mode; check failures, conflicts, unresolved
+change requests, base/head mismatches, and repository pauses still block.
 
 Preview (no write, no merge call):
 
@@ -774,8 +782,9 @@ fails closed.
 
 Only after operator approval, repeat with `--apply`. Apply re-verifies pause
 and evidence immediately before claiming, then runs the existing protected
-squash merge pinned to the exact head (`--match-head-commit`; no `--admin`,
-no bypass) and verifies the merged state and merge commit SHA. The outcome is
+squash merge pinned to the exact head (`--match-head-commit`; no `--admin`
+unless `allow_admin_override` is enabled and the override conditions hold) and
+verifies the merged state and merge commit SHA. The outcome is
 audited in the ledger; a replay reports `already_merged` with the receipt, and
 an unverified merge (refused, timed out, unreadable result) holds its claim —
 inspect the PR and the ledger, never blind-retry. No admin override, no

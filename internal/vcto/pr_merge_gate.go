@@ -1,8 +1,11 @@
 package vcto
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os/exec"
 	"slices"
 	"strings"
@@ -12,17 +15,57 @@ import (
 // PRMergePolicy is the per-repository opt-in for automatic merges. Branches is
 // an exact allowlist of eligible base branches; there is no override flag.
 type PRMergePolicy struct {
-	Repo       string   `json:"repo"`
-	Branches   []string `json:"branches"`
-	AllowMerge bool     `json:"allow_merge"`
+	Repo               string   `json:"repo"`
+	Branches           []string `json:"branches"`
+	AllowMerge         bool     `json:"allow_merge"`
+	AllowAdminOverride bool     `json:"allow_admin_override,omitempty"`
 }
 
 func (p *PRMergePolicy) UnmarshalJSON(data []byte) error {
+	bad := fmt.Errorf("invalid PR merge policy")
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return bad
+	}
 	var next PRMergePolicy
-	if !reviewObject(data, map[string]any{
-		"repo": &next.Repo, "branches": &next.Branches, "allow_merge": &next.AllowMerge,
-	}) {
-		return fmt.Errorf("invalid PR merge policy")
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok || seen[key] {
+			return bad
+		}
+		seen[key] = true
+		switch key {
+		case "repo":
+			if dec.Decode(&next.Repo) != nil {
+				return bad
+			}
+		case "branches":
+			if dec.Decode(&next.Branches) != nil {
+				return bad
+			}
+		case "allow_merge":
+			if dec.Decode(&next.AllowMerge) != nil {
+				return bad
+			}
+		case "allow_admin_override":
+			if dec.Decode(&next.AllowAdminOverride) != nil {
+				return bad
+			}
+		default:
+			return bad
+		}
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return bad
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		return bad
+	}
+	if !seen["repo"] || !seen["branches"] || !seen["allow_merge"] {
+		return bad
 	}
 	*p = next
 	return nil
@@ -52,6 +95,7 @@ type PRMergeReport struct {
 	IndependentReview string   `json:"independent_review"`
 	Reviewer          string   `json:"reviewer,omitempty"`
 	Paused            string   `json:"paused,omitempty"`
+	AdminOverride     bool     `json:"admin_override,omitempty"`
 	State             string   `json:"state"`
 	MergeCommit       string   `json:"merge_commit,omitempty"`
 }
@@ -124,26 +168,40 @@ func gateProtectedMerge(ctx context.Context, o PRMergeOptions, run func(context.
 	if err != nil {
 		return out, err
 	}
+	override := p.AllowAdminOverride && gate.OverrideEligible()
 	blockers := slices.Clone(gate.Blockers)
+	if override {
+		blockers = slices.DeleteFunc(blockers, func(b string) bool {
+			return b == "GitHub does not report a clean, mergeable pull request" ||
+				b == "GitHub review requirements are not satisfied" ||
+				b == "no qualifying independent approval on the current head"
+		})
+	}
 	if !slices.Contains(p.Branches, gate.Base) {
 		blockers = append(blockers, "base branch "+gate.Base+" is not an approved merge target")
 	}
-	switch evidence {
-	case "missing":
-		blockers = append(blockers, "no clean admitted independent review at this head")
-	case "stale":
-		blockers = append(blockers, "admitted independent review is not at this head")
-	case "findings":
-		blockers = append(blockers, "admitted independent review still has unresolved findings")
+	if !override {
+		switch evidence {
+		case "missing":
+			blockers = append(blockers, "no clean admitted independent review at this head")
+		case "stale":
+			blockers = append(blockers, "admitted independent review is not at this head")
+		case "findings":
+			blockers = append(blockers, "admitted independent review still has unresolved findings")
+		}
 	}
 	if pauseReason != "" {
 		blockers = append(blockers, "repository paused: "+pauseReason)
 	}
 	slices.Sort(blockers)
+	ready := gate.Ready && len(blockers) == 0
+	if override && len(blockers) == 0 {
+		ready = true
+	}
 	out = PRMergeReport{Repo: o.Repo, PR: o.PR, Head: gate.Head, Base: gate.Base,
-		Ready: gate.Ready && len(blockers) == 0, NeedsReview: gate.NeedsReview,
+		Ready: ready, NeedsReview: gate.NeedsReview,
 		Approvals: gate.Approvals, Blockers: blockers, IndependentReview: evidence,
-		Reviewer: reviewer, Paused: pauseReason}
+		Reviewer: reviewer, Paused: pauseReason, AdminOverride: override}
 	key := fmt.Sprintf("merge:%s#%d", strings.ToLower(o.Repo), o.PR)
 	if receipt, found, err := noticeOutcome(ctx, l, scope, key); err != nil {
 		return out, err
@@ -171,9 +229,11 @@ func gateProtectedMerge(ctx context.Context, o PRMergeOptions, run func(context.
 	if reason, blocked := pauseBlockReason(pauses, PauseScopeRepository, o.Repo, now); blocked {
 		return out, fmt.Errorf("merge refused: %s", reason)
 	}
-	evidence, _, err = mergeEvidence(ctx, l, o.Repo, o.PR, o.Head)
-	if err != nil || evidence != "clean" {
-		return out, fmt.Errorf("independent review evidence changed before the merge; rerun the preview")
+	if !override {
+		evidence, _, err = mergeEvidence(ctx, l, o.Repo, o.PR, o.Head)
+		if err != nil || evidence != "clean" {
+			return out, fmt.Errorf("independent review evidence changed before the merge; rerun the preview")
+		}
 	}
 	claimed, err := l.ClaimAction(ctx, scope, key, "controller", now.Add(10*time.Minute))
 	if err != nil {
@@ -182,7 +242,7 @@ func gateProtectedMerge(ctx context.Context, o PRMergeOptions, run func(context.
 	if !claimed {
 		return out, fmt.Errorf("merge already attempted; inspect the pull request and the ledger before retrying")
 	}
-	sha, err := protectedMerge(ctx, o.Repo, o.PR, o.Head, o.Bots, run)
+	sha, err := protectedMergeWithAdmin(ctx, o.Repo, o.PR, o.Head, o.Bots, override, run)
 	if err != nil {
 		return out, fmt.Errorf("merge unverified; claim retained for inspection: %w", err)
 	}
