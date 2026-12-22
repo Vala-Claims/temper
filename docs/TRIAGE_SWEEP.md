@@ -861,7 +861,10 @@ aggregates (regressions and unresolved findings attribute to the PR's most
 recent verified fixer; unverifiable rechecks to the reviewer), dispatch claim
 outcomes, run latency from the run store, and **observed** cost from explicit
 run cost fields. Missing costs, unknown identities and unclassifiable runs
-appear as notes and counts — spend is never inferred from tokens.
+appear as notes and counts — spend is never inferred from tokens. Verified
+successful merges are journaled into the performance ledger and attributed to
+the reviewer and fixer at the exact merged head (`merged_prs`), adding merge
+success weight to the advisory ranking.
 
 Per task the report shows sample sizes, the observation window, accepted
 fixes, regressions, inconclusive runs, median latency (robust to outliers),

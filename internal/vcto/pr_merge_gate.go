@@ -250,6 +250,8 @@ func gateProtectedMerge(ctx context.Context, o PRMergeOptions, run func(context.
 	if ok, err := l.FinishAction(ctx, scope, key, "controller", sha); err != nil || !ok {
 		return out, fmt.Errorf("merged %s but could not journal the receipt; inspect the ledger", sha)
 	}
+	_ = l.journalPerformance(ctx, prMergeOutcomeScope, fmt.Sprintf("merged:%s#%d", strings.ToLower(o.Repo), o.PR),
+		performanceMerge{Repo: o.Repo, PR: o.PR, Head: o.Head, MergeCommit: sha, At: time.Now().UTC()}, time.Now())
 	out.State, out.MergeCommit, out.Ready = "merged", sha, true
 	return out, nil
 }
