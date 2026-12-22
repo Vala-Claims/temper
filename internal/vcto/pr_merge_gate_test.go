@@ -147,6 +147,15 @@ func TestPRMergeGate(t *testing.T) {
 	if err != nil || replay.State != "already_merged" || replay.MergeCommit != mergeSHA || f.mergeCalls != 1 {
 		t.Fatalf("replay: %+v %v calls=%d", replay, err, f.mergeCalls)
 	}
+	if l, err := OpenLedger(context.Background(), clean); err != nil {
+		t.Fatal(err)
+	} else {
+		merges, err := l.PerformanceMerges(context.Background())
+		l.Close()
+		if err != nil || len(merges) != 1 || merges[0].PR != 3 || merges[0].Head != head || merges[0].MergeCommit != mergeSHA {
+			t.Fatalf("merge outcome not journaled: %+v %v", merges, err)
+		}
+	}
 
 	// Fresh ledger per negative case; each must refuse without any merge call.
 	fresh := func(t *testing.T) PRMergeOptions {

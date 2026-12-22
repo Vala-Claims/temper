@@ -235,3 +235,84 @@ func TestLoadWorkerPerformance(t *testing.T) {
 		t.Fatal("missing inventory accepted")
 	}
 }
+
+func TestPerformanceMergeOutcomes(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	headA := strings.Repeat("a", 40)
+	headB := strings.Repeat("b", 40)
+	headC := strings.Repeat("c", 40)
+	workers := []WorkerSummary{
+		performanceWorker("w-a", "alice", "ready", true),
+		performanceWorker("w-b", "bob", "ready", true),
+	}
+	reviews := []performanceReview{
+		{Reviewer: "alice", Repo: "demo/api", PR: 1, Head: headA, Findings: 1, Admitted: ago(10 * time.Minute), HasCounts: true},
+		{Reviewer: "bob", Repo: "demo/api", PR: 2, Head: headB, Findings: 1, Admitted: ago(10 * time.Minute), HasCounts: true},
+	}
+	verifies := []performanceVerify{
+		{Repo: "demo/api", PR: 1, Run: "v1", Fixer: "alice", Head: headA, State: "passed", Eligible: true, At: ago(8 * time.Minute)},
+	}
+	merges := []performanceMerge{
+		{Repo: "demo/api", PR: 1, Head: headA, MergeCommit: headA, At: ago(5 * time.Minute)},
+		{Repo: "demo/api", PR: 2, Head: headB, MergeCommit: headB, At: ago(4 * time.Minute)},
+		{Repo: "demo/api", PR: 9, Head: headC, MergeCommit: headC, At: ago(3 * time.Minute)},
+	}
+	report := BuildWorkerPerformance(now, 24*time.Hour, PerformanceInput{
+		Workers: workers, Reviews: reviews, Verifies: verifies, Merges: merges,
+	})
+	byWorker := map[string]WorkerPerformance{}
+	for _, w := range report.Workers {
+		byWorker[w.Worker] = w
+	}
+	alice := byWorker["w-a"]
+	bob := byWorker["w-b"]
+	if alice.Rank != 1 || bob.Rank != 2 {
+		t.Fatalf("merge-weighted ranks wrong: alice=%d bob=%d", alice.Rank, bob.Rank)
+	}
+	if !strings.Contains(alice.RankReason, "merged PR") {
+		t.Fatalf("alice rank reason missing merges: %q", alice.RankReason)
+	}
+	var review, remediation *TaskPerformance
+	for i := range alice.Tasks {
+		switch alice.Tasks[i].Task {
+		case "review":
+			review = &alice.Tasks[i]
+		case "remediation":
+			remediation = &alice.Tasks[i]
+		}
+	}
+	if review == nil || review.MergedPRs != 1 || remediation == nil || remediation.MergedPRs != 1 {
+		t.Fatalf("alice merged attribution: review=%+v remediation=%+v", review, remediation)
+	}
+	var bobReview *TaskPerformance
+	for i := range bob.Tasks {
+		if bob.Tasks[i].Task == "review" {
+			bobReview = &bob.Tasks[i]
+		}
+	}
+	if bobReview == nil || bobReview.MergedPRs != 1 {
+		t.Fatalf("bob merged attribution: %+v", bobReview)
+	}
+	if !strings.Contains(strings.Join(report.Notes, "\n"), "merge of demo/api#9 has no matching head review or verified fix") {
+		t.Fatalf("missing unattributed merge note: %v", report.Notes)
+	}
+}
+
+func TestPerformanceMergesLoad(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	head := strings.Repeat("a", 40)
+	l, err := OpenLedger(context.Background(), filepath.Join(t.TempDir(), "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := l.journalPerformance(context.Background(), prMergeOutcomeScope, "merged:demo/api#1",
+		performanceMerge{Repo: "demo/api", PR: 1, Head: head, MergeCommit: head, At: now}, now); err != nil {
+		t.Fatal(err)
+	}
+	merges, err := l.PerformanceMerges(context.Background())
+	if err != nil || len(merges) != 1 || merges[0].PR != 1 || merges[0].Head != head || merges[0].MergeCommit != head {
+		t.Fatalf("merges = %+v err=%v", merges, err)
+	}
+}

@@ -14,8 +14,9 @@ import (
 // Evidence journals for performance scoring. All rows are controller-written
 // compact records of verified outcomes; the scorer never reads worker prose.
 const (
-	prVerifyScope  = "pr-verify"
-	prRecheckScope = "pr-recheck"
+	prVerifyScope       = "pr-verify"
+	prRecheckScope      = "pr-recheck"
+	prMergeOutcomeScope = "pr-merge-outcome"
 )
 
 // performanceVerify records one remediation attempt's independently verified
@@ -29,6 +30,16 @@ type performanceVerify struct {
 	State    string    `json:"state"`
 	Eligible bool      `json:"eligible"`
 	At       time.Time `json:"at"`
+}
+
+// performanceMerge records one verified successful merge to the base branch.
+// Worker attribution is derived from review/verify evidence at the same head.
+type performanceMerge struct {
+	Repo        string    `json:"repo"`
+	PR          int       `json:"pr"`
+	Head        string    `json:"head"`
+	MergeCommit string    `json:"merge_commit"`
+	At          time.Time `json:"at"`
 }
 
 // performanceRecheck records one recheck's per-finding resolution aggregate.
@@ -138,6 +149,24 @@ func (l *Ledger) PerformanceVerifies(ctx context.Context) ([]performanceVerify, 
 	return out, nil
 }
 
+// PerformanceMerges returns the verified successful merge outcomes.
+func (l *Ledger) PerformanceMerges(ctx context.Context) ([]performanceMerge, error) {
+	rows, err := l.performanceRows(ctx, prMergeOutcomeScope, "merged:")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]performanceMerge, 0, len(rows))
+	for _, r := range rows {
+		var m performanceMerge
+		if json.Unmarshal([]byte(r.outcome), &m) != nil || m.Repo == "" || m.PR < 1 || !gitHubHead.MatchString(m.Head) ||
+			!gitHubHead.MatchString(m.MergeCommit) || m.At.IsZero() {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
 // PerformanceRechecks returns the recheck resolution aggregates.
 func (l *Ledger) PerformanceRechecks(ctx context.Context) ([]performanceRecheck, error) {
 	rows, err := l.performanceRows(ctx, prRecheckScope, "recheck:")
@@ -164,6 +193,7 @@ type TaskPerformance struct {
 	ValidatedReports     int        `json:"validated_reports,omitempty"`
 	FindingsReported     int        `json:"findings_reported,omitempty"`
 	AcceptedFixes        int        `json:"accepted_fixes,omitempty"`
+	MergedPRs            int        `json:"merged_prs,omitempty"`
 	Regressions          int        `json:"regressions,omitempty"`
 	Inconclusive         int        `json:"inconclusive"`
 	Completed            int        `json:"completed"`
@@ -209,6 +239,7 @@ type PerformanceInput struct {
 	Reviews  []performanceReview
 	Verifies []performanceVerify
 	Rechecks []performanceRecheck
+	Merges   []performanceMerge
 }
 
 func isRemediationRun(goal string) bool {
@@ -270,6 +301,21 @@ func BuildWorkerPerformance(now time.Time, window time.Duration, input Performan
 	report := PerformanceReport{WindowSeconds: int64(window.Seconds()), Advisory: true, Notes: []string{}, Workers: []WorkerPerformance{}}
 	inWindow := func(t time.Time) bool { return !t.IsZero() && !t.Before(since) && !t.After(now) }
 
+	// Attribute merged PRs to the worker who reviewed or fixed the exact head.
+	type mergeAttribution struct{ reviewer, fixer string }
+	mergeAttrs := make([]mergeAttribution, len(input.Merges))
+	for i, m := range input.Merges {
+		if !inWindow(m.At) {
+			continue
+		}
+		if r, ok := latestReviewForMerge(input.Reviews, m); ok {
+			mergeAttrs[i].reviewer = r.Reviewer
+		}
+		if v, ok := latestVerifyForMerge(input.Verifies, m); ok {
+			mergeAttrs[i].fixer = v.Fixer
+		}
+	}
+
 	// Pre-scan every identity that any in-window evidence mentions so the
 	// worker rows are allocated once; pointers taken afterwards stay valid.
 	identities := []string{}
@@ -298,6 +344,10 @@ func BuildWorkerPerformance(now time.Time, window time.Duration, input Performan
 		if inWindow(c.At) {
 			addIdentity(c.Reviewer)
 		}
+	}
+	for _, a := range mergeAttrs {
+		addIdentity(a.reviewer)
+		addIdentity(a.fixer)
 	}
 	inventory := map[string]bool{}
 	for _, w := range input.Workers {
@@ -446,6 +496,25 @@ func BuildWorkerPerformance(now time.Time, window time.Duration, input Performan
 			t.Inconclusive += c.Unverifiable
 		}
 	}
+	// Successful merges reward the reviewer and fixer at the exact merged head.
+	for i, m := range input.Merges {
+		if !inWindow(m.At) {
+			continue
+		}
+		a := mergeAttrs[i]
+		if a.reviewer == "" && a.fixer == "" {
+			report.Notes = append(report.Notes, fmt.Sprintf("merge of %s#%d has no matching head review or verified fix", m.Repo, m.PR))
+			continue
+		}
+		if a.reviewer != "" {
+			t := taskOf(entryFor(a.reviewer), "review")
+			t.MergedPRs++
+		}
+		if a.fixer != "" {
+			t := taskOf(entryFor(a.fixer), "remediation")
+			t.MergedPRs++
+		}
+	}
 	// Dispatch claims joined to runs: outcomes, latency and observed cost.
 	seenClaims := map[string]bool{}
 	otherRuns := 0
@@ -540,9 +609,17 @@ func BuildWorkerPerformance(now time.Time, window time.Duration, input Performan
 		for _, t := range w.Tasks {
 			switch t.Task {
 			case "review":
-				reasons = append(reasons, fmt.Sprintf("%d validated review report(s)", t.ValidatedReports))
+				reason := fmt.Sprintf("%d validated review report(s)", t.ValidatedReports)
+				if t.MergedPRs > 0 {
+					reason += fmt.Sprintf(", %d merged PR(s)", t.MergedPRs)
+				}
+				reasons = append(reasons, reason)
 			case "remediation":
-				reasons = append(reasons, fmt.Sprintf("%d accepted fix(es), %d regression(s), %d inconclusive", t.AcceptedFixes, t.Regressions, t.Inconclusive))
+				reason := fmt.Sprintf("%d accepted fix(es), %d regression(s), %d inconclusive", t.AcceptedFixes, t.Regressions, t.Inconclusive)
+				if t.MergedPRs > 0 {
+					reason += fmt.Sprintf(", %d merged PR(s)", t.MergedPRs)
+				}
+				reasons = append(reasons, reason)
 			}
 		}
 		w.RankReason = "advisory: " + strings.Join(reasons, "; ")
@@ -553,9 +630,37 @@ func BuildWorkerPerformance(now time.Time, window time.Duration, input Performan
 func scoreOf(w *WorkerPerformance) int {
 	score := 0
 	for _, t := range w.Tasks {
-		score += 10*t.AcceptedFixes + 3*t.ValidatedReports - 5*t.Regressions - t.Inconclusive
+		score += 10*t.AcceptedFixes + 5*t.MergedPRs + 3*t.ValidatedReports - 5*t.Regressions - t.Inconclusive
 	}
 	return score
+}
+
+func latestReviewForMerge(reviews []performanceReview, m performanceMerge) (performanceReview, bool) {
+	var best performanceReview
+	found := false
+	for _, r := range reviews {
+		if !strings.EqualFold(r.Repo, m.Repo) || r.PR != m.PR || r.Head != m.Head || r.Reviewer == "" {
+			continue
+		}
+		if !found || r.Admitted.After(best.Admitted) {
+			best, found = r, true
+		}
+	}
+	return best, found
+}
+
+func latestVerifyForMerge(verifies []performanceVerify, m performanceMerge) (performanceVerify, bool) {
+	var best performanceVerify
+	found := false
+	for _, v := range verifies {
+		if !strings.EqualFold(v.Repo, m.Repo) || v.PR != m.PR || v.Head != m.Head || v.Fixer == "" {
+			continue
+		}
+		if !found || v.At.After(best.At) {
+			best, found = v, true
+		}
+	}
+	return best, found
 }
 
 func sortedUniqueNotes(notes []string) []string {
@@ -600,6 +705,10 @@ func LoadWorkerPerformance(ctx context.Context, now time.Time, window time.Durat
 	if err != nil {
 		return PerformanceReport{}, err
 	}
+	merges, err := ledger.PerformanceMerges(ctx)
+	if err != nil {
+		return PerformanceReport{}, err
+	}
 	_, _, runs, err := loadOperationsRuns(ctx, opts.RunsDBPath, now.Add(-window), now)
 	if err != nil {
 		return PerformanceReport{}, err
@@ -611,5 +720,6 @@ func LoadWorkerPerformance(ctx context.Context, now time.Time, window time.Durat
 		Reviews:  reviews,
 		Verifies: verifies,
 		Rechecks: rechecks,
+		Merges:   merges,
 	}), nil
 }
