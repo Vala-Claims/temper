@@ -3,6 +3,7 @@ package vcto
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -38,6 +39,7 @@ func TestReviewGate(t *testing.T) {
 		{"self review", []githubReview{self}, checks, nil, false},
 		{"missing checks", []githubReview{good}, nil, nil, false},
 		{"pending checks", []githubReview{good}, []requiredCheck{{Name: "Test", Bucket: "pending", State: "IN_PROGRESS"}}, nil, false},
+		{"skipped check", []githubReview{good}, []requiredCheck{{Name: "Test", Bucket: "pass", State: "SUCCESS"}, {Name: "Browser", Bucket: "skipping", State: "SKIPPED"}}, nil, true},
 		{"untrusted bot", []githubReview{bot}, checks, nil, false},
 		{"trusted bot", []githubReview{bot}, checks, []string{"ci[bot]"}, true},
 		{"changes requested unordered", []githubReview{denied, good}, checks, nil, false},
@@ -50,6 +52,23 @@ func TestReviewGate(t *testing.T) {
 			}
 		})
 	}
+	t.Run("required checks fallback", func(t *testing.T) {
+		result, err := inspectReviewGate(context.Background(), "demo/api", 7, nil, func(_ context.Context, args ...string) ([]byte, error) {
+			if slices.Contains(args, "view") {
+				return json.Marshal(p)
+			}
+			if args[0] == "api" {
+				return json.Marshal([][]githubReview{{good}})
+			}
+			if slices.Contains(args, "--required") {
+				return nil, errors.New("no required checks reported on this pull request")
+			}
+			return json.Marshal([]requiredCheck{{Name: "Test", Bucket: "pass", State: "SUCCESS"}})
+		})
+		if err != nil || !result.Ready || !result.ChecksGreen || !result.Reviewed {
+			t.Fatalf("fallback result: %+v %v", result, err)
+		}
+	})
 	t.Run("head changes mid-read", func(t *testing.T) {
 		reads := 0
 		result, err := inspectReviewGate(context.Background(), "demo/api", 7, nil, func(_ context.Context, args ...string) ([]byte, error) {
