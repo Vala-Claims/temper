@@ -2,6 +2,7 @@ package vcto
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -591,5 +592,42 @@ func TestDetectAlertsIgnoresStaleFailures(t *testing.T) {
 	}
 	if len(found) != 1 || !found["claim:pr-fresh"] {
 		t.Fatalf("stale failures were not filtered: %+v", found)
+	}
+}
+
+// TestDispatchClaimsToleratesUnmigratedLedger proves a read-only consumer
+// can read a ledger that predates the outcome timestamp column.
+func TestDispatchClaimsToleratesUnmigratedLedger(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vcto.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE action_journal (scope TEXT NOT NULL, action_key TEXT NOT NULL, owner TEXT NOT NULL, lease_until_ns INTEGER NOT NULL, outcome TEXT NOT NULL DEFAULT '', created_ns INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (scope,action_key));
+PRAGMA user_version=5;`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO action_journal(scope,action_key,owner,lease_until_ns,outcome,created_ns) VALUES (?,?,?,?,?,?)`,
+		"vcto-dispatch", "demo/api\x00review\x00job-1", "omp", 1, "failed:run", 7); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := publicationLedger(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	claims, err := l.DispatchClaims(t.Context())
+	if err != nil {
+		t.Fatalf("unmigrated ledger unreadable: %v", err)
+	}
+	if len(claims) != 1 || claims[0].Job != "job-1" || claims[0].Outcome != "failed:run" {
+		t.Fatalf("unexpected claims: %+v", claims)
+	}
+	if claims[0].FinishedAtKnown || !claims[0].FinishedAt.IsZero() {
+		t.Fatalf("unknown finish time invented: %+v", claims[0])
 	}
 }
