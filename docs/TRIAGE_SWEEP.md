@@ -790,6 +790,17 @@ an unverified merge (refused, timed out, unreadable result) holds its claim —
 inspect the PR and the ledger, never blind-retry. No admin override, no
 weakened branch protection, no automatic Linear closure (merged-close is the separate, evidence-bound path).
 
+#### Automatic merge scan
+
+`temper vcto pr-merge --open` lists the repository's open pull requests and runs
+each one at its current exact head through the same policy/review/evidence gate.
+Preview is read-only; `--apply` merges only reports with `ready: true`, skips
+blocked PRs, and reports per-PR errors without stopping the scan. The operator
+timer on runner runs this every 2 minutes against `pr-merge.json`, so a PR that
+passes all checks and has a current-head review is merged automatically under
+the configured `allow_admin_override` policy. Remove the timer or set
+`allow_merge: false` to stop automatic merges.
+
 #### Merge-conflict resolution
 
 For a `conflict` job, the dispatcher launches an independent build-role worker at

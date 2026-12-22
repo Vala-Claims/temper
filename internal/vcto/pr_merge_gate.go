@@ -98,6 +98,7 @@ type PRMergeReport struct {
 	AdminOverride     bool     `json:"admin_override,omitempty"`
 	State             string   `json:"state"`
 	MergeCommit       string   `json:"merge_commit,omitempty"`
+	Error             string   `json:"error,omitempty"`
 }
 
 // mergeEvidence classifies the controller-admitted review evidence for the
