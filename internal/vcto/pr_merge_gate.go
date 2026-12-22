@@ -79,6 +79,10 @@ func (p *PRMergePolicy) UnmarshalJSON(data []byte) error {
 // mainDeployBlockers prevents merging another PR while a main deployment
 // workflow is still active. The deploy workflow serializes runs, and a new
 // pending run can replace an older pending deploy; wait for completion first.
+// maxActiveDeployAge bounds how long a queued or running deploy can hold a
+// merge back. A workflow that never starts is abandoned, not in progress.
+const maxActiveDeployAge = 2 * time.Hour
+
 func mainDeployBlockers(ctx context.Context, repo string, run ghRunner) []string {
 	return deployRunBlockers(ctx, repo, run, "")
 }
@@ -96,7 +100,7 @@ func finalDeployBlockers(ctx context.Context, repo string, run ghRunner) []strin
 }
 
 func deployRunBlockers(ctx context.Context, repo string, run ghRunner, status string) []string {
-	args := []string{"run", "list", "-R", "github.com/" + repo, "--branch", "main", "--limit", "100", "--json", "databaseId,workflowName,status"}
+	args := []string{"run", "list", "-R", "github.com/" + repo, "--branch", "main", "--limit", "100", "--json", "databaseId,workflowName,status,createdAt"}
 	if status != "" {
 		args = append(args, "--status", status)
 	}
@@ -108,6 +112,7 @@ func deployRunBlockers(ctx context.Context, repo string, run ghRunner, status st
 		DatabaseID   int64  `json:"databaseId"`
 		WorkflowName string `json:"workflowName"`
 		Status       string `json:"status"`
+		CreatedAt    string `json:"createdAt"`
 	}
 	if json.Unmarshal(raw, &runs) != nil || runs == nil {
 		return []string{"invalid main deployment status"}
@@ -120,14 +125,30 @@ func deployRunBlockers(ctx context.Context, repo string, run ghRunner, status st
 		if strings.TrimSpace(r.WorkflowName) == "" || r.Status == "" {
 			return []string{"invalid main deployment status"}
 		}
-		if strings.Contains(strings.ToLower(r.WorkflowName), "deploy") {
-			out = append(out, fmt.Sprintf("main deployment in progress: %s run %d", r.WorkflowName, r.DatabaseID))
+		if !strings.Contains(strings.ToLower(r.WorkflowName), "deploy") {
+			continue
 		}
+		// A run that has been queued for weeks is abandoned, not in
+		// progress. It must never block a merge forever.
+		if stale, known := deployRunStale(r.CreatedAt); known && stale {
+			continue
+		}
+		out = append(out, fmt.Sprintf("main deployment in progress: %s run %d", r.WorkflowName, r.DatabaseID))
 	}
 	if status != "" && len(runs) >= 100 && len(out) == 0 {
 		return []string{"incomplete main deployment status: too many " + status + " runs"}
 	}
 	return out
+}
+
+// deployRunStale reports whether a run has been waiting far longer than any
+// real deployment. An unknown creation time is never treated as stale.
+func deployRunStale(createdAt string) (bool, bool) {
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(createdAt))
+	if err != nil {
+		return false, false
+	}
+	return time.Since(t) > maxActiveDeployAge, true
 }
 
 // PRMergeOptions selects one PR at one exact head behind the opt-in policy.

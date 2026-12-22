@@ -463,3 +463,28 @@ func TestMergeDeployStatusCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestStaleDeployDoesNotBlockMerge(t *testing.T) {
+	now := time.Now()
+	stale := now.Add(-72 * time.Hour).Format(time.RFC3339)
+	fresh := now.Add(-10 * time.Minute).Format(time.RFC3339)
+	for _, tc := range []struct {
+		name    string
+		created string
+		blocked bool
+	}{
+		{"queued weeks ago", stale, false},
+		{"queued minutes ago", fresh, true},
+		{"unknown time", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(context.Context, ...string) ([]byte, error) {
+				return []byte(fmt.Sprintf(`[{"databaseId":9,"workflowName":"Deploy to GCP","status":"queued","createdAt":%q}]`, tc.created)), nil
+			}
+			got := deployRunBlockers(t.Context(), "demo/api", run, "queued")
+			if tc.blocked != (len(got) > 0) {
+				t.Fatalf("blocked=%v want=%v: %v", len(got) > 0, tc.blocked, got)
+			}
+		})
+	}
+}
