@@ -13,19 +13,23 @@ import (
 )
 
 type mergeFixture struct {
-	head, base   string
-	draft, dirty bool
-	decision     string
-	checkState   string
-	mergeState   string
-	reviews      string
-	mergeRefused bool
-	timeoutMerge bool
-	verifyOpen   bool
-	verifyFails  bool
-	allowAdmin   bool
-	workflowRuns string
-	mergeCalls   int
+	head, base     string
+	draft, dirty   bool
+	decision       string
+	checkState     string
+	mergeState     string
+	reviews        string
+	mergeRefused   bool
+	timeoutMerge   bool
+	verifyOpen     bool
+	verifyFails    bool
+	allowAdmin     bool
+	workflowRuns   string
+	reviewsAfter   string
+	decisionAfter  string
+	staleDismissed bool
+	dismissCalls   int
+	mergeCalls     int
 }
 
 // TestPRMergeGate composes the existing GitHub review gate with the opt-in
@@ -61,8 +65,12 @@ func TestPRMergeGate(t *testing.T) {
 			} else if f.mergeState != "" {
 				mergeState = f.mergeState
 			}
+			decision := f.decision
+			if f.staleDismissed && f.decisionAfter != "" {
+				decision = f.decisionAfter
+			}
 			return []byte(fmt.Sprintf(`{"number":3,"headRefOid":%q,"baseRefName":%q,"state":%q,"mergeStateStatus":%q,"reviewDecision":%q,"mergeable":%q,"isDraft":%t,"author":{"login":"dev"}}`,
-				f.head, f.base, state, mergeState, f.decision, mergeable, f.draft)), nil
+				f.head, f.base, state, mergeState, decision, mergeable, f.draft)), nil
 		case args[0] == "pr" && args[1] == "checks":
 			return []byte(`[{"name":"ci","bucket":"pass","state":"` + f.checkState + `","workflow":"ci.yml"}]`), nil
 		case args[0] == "pr" && args[1] == "merge":
@@ -89,8 +97,20 @@ func TestPRMergeGate(t *testing.T) {
 			}
 			return []byte("merged"), nil
 		case args[0] == "api":
+			if strings.Contains(joined, "dismissPullRequestReview") {
+				if !strings.Contains(joined, "id=PRR_stale") {
+					t.Fatalf("unexpected stale review id: %v", args)
+				}
+				f.staleDismissed = true
+				f.dismissCalls++
+				return []byte(`{"data":{"dismissPullRequestReview":{"pullRequestReview":{"id":"PRR_stale","state":"DISMISSED"}}}}`), nil
+			}
 			// --paginate --slurp yields an array of pages; f.reviews is one page.
-			return []byte("[" + f.reviews + "]"), nil
+			reviews := f.reviews
+			if f.staleDismissed && f.reviewsAfter != "" {
+				reviews = f.reviewsAfter
+			}
+			return []byte("[" + reviews + "]"), nil
 		}
 		return nil, fmt.Errorf("unexpected gh call: %v", args)
 	}
@@ -279,6 +299,50 @@ func TestPRMergeGate(t *testing.T) {
 	restoreOverrideFixture := func() {
 		f.decision, f.mergeState, f.reviews, f.allowAdmin = "APPROVED", "", defaultReviews, false
 	}
+	t.Run("stale change request dismissed after current-head approval", func(t *testing.T) {
+		oldHead := strings.Repeat("b", 40)
+		stale := `{"id":1,"node_id":"PRR_stale","commit_id":"` + oldHead + `","state":"CHANGES_REQUESTED","author_association":"NONE","submitted_at":"2026-12-19T00:00:00Z","user":{"login":"cursor[bot]","type":"Bot"}}`
+		good := `{"id":2,"node_id":"PRR_good","commit_id":"` + head + `","state":"APPROVED","author_association":"MEMBER","submitted_at":"2026-12-19T01:00:00Z","user":{"login":"kyle","type":"User"}}`
+		dismissed := `{"id":1,"node_id":"PRR_stale","commit_id":"` + oldHead + `","state":"DISMISSED","author_association":"NONE","submitted_at":"2026-12-19T00:00:00Z","user":{"login":"cursor[bot]","type":"Bot"}}`
+		oldReviews, oldAfter, oldDecision, oldDecisionAfter := f.reviews, f.reviewsAfter, f.decision, f.decisionAfter
+		f.reviews = "[" + stale + "," + good + "]"
+		f.reviewsAfter = "[" + dismissed + "," + good + "]"
+		f.decision, f.decisionAfter = "CHANGES_REQUESTED", "APPROVED"
+		f.staleDismissed, f.dismissCalls = false, 0
+		defer func() {
+			f.reviews, f.reviewsAfter, f.decision, f.decisionAfter = oldReviews, oldAfter, oldDecision, oldDecisionAfter
+			f.staleDismissed, f.dismissCalls = false, 0
+		}()
+		o := opts(admit("stale-review", head, "no_findings", nil, "independent"))
+		o.Policy.AllowStaleReviewDismissal = true
+		preview, err := gate(o, false)
+		if err != nil || f.dismissCalls != 0 || len(preview.StaleChangesRequested) == 0 || preview.Ready {
+			t.Fatalf("stale preview: %+v calls=%d err=%v", preview, f.dismissCalls, err)
+		}
+		merged, err := gate(o, true)
+		if err != nil || merged.State != "merged" || f.dismissCalls != 1 || len(merged.StaleReviewsDismissed) == 0 || merged.MergeCommit != mergeSHA {
+			t.Fatalf("stale apply: %+v calls=%d err=%v", merged, f.dismissCalls, err)
+		}
+	})
+
+	t.Run("current-head change request is not dismissed", func(t *testing.T) {
+		current := `{"id":1,"node_id":"PRR_current","commit_id":"` + head + `","state":"CHANGES_REQUESTED","author_association":"NONE","submitted_at":"2026-12-19T00:00:00Z","user":{"login":"cursor[bot]","type":"Bot"}}`
+		good := `{"id":2,"node_id":"PRR_good","commit_id":"` + head + `","state":"APPROVED","author_association":"MEMBER","submitted_at":"2026-12-19T01:00:00Z","user":{"login":"kyle","type":"User"}}`
+		oldReviews, oldDecision := f.reviews, f.decision
+		f.reviews = "[" + current + "," + good + "]"
+		f.decision = "CHANGES_REQUESTED"
+		f.staleDismissed, f.dismissCalls = false, 0
+		defer func() {
+			f.reviews, f.decision = oldReviews, oldDecision
+			f.staleDismissed, f.dismissCalls = false, 0
+		}()
+		o := opts(admit("current-review", head, "no_findings", nil, "independent"))
+		o.Policy.AllowStaleReviewDismissal = true
+		if _, err := gate(o, true); err == nil || !strings.Contains(err.Error(), "unresolved changes requested") || f.dismissCalls != 0 {
+			t.Fatalf("current change request was not preserved: err=%v calls=%d", err, f.dismissCalls)
+		}
+	})
+
 	t.Run("main deployment in progress blocks", func(t *testing.T) {
 		f.workflowRuns = `[{"databaseId":9,"workflowName":"Deploy to GCP","status":"in_progress","conclusion":"","headSha":"` + head + `","displayTitle":"deploy"}]`
 		defer func() { f.workflowRuns = "" }()

@@ -15,10 +15,11 @@ import (
 // PRMergePolicy is the per-repository opt-in for automatic merges. Branches is
 // an exact allowlist of eligible base branches; there is no override flag.
 type PRMergePolicy struct {
-	Repo               string   `json:"repo"`
-	Branches           []string `json:"branches"`
-	AllowMerge         bool     `json:"allow_merge"`
-	AllowAdminOverride bool     `json:"allow_admin_override,omitempty"`
+	Repo                      string   `json:"repo"`
+	Branches                  []string `json:"branches"`
+	AllowMerge                bool     `json:"allow_merge"`
+	AllowAdminOverride        bool     `json:"allow_admin_override,omitempty"`
+	AllowStaleReviewDismissal bool     `json:"allow_stale_review_dismissal,omitempty"`
 }
 
 func (p *PRMergePolicy) UnmarshalJSON(data []byte) error {
@@ -52,6 +53,10 @@ func (p *PRMergePolicy) UnmarshalJSON(data []byte) error {
 			}
 		case "allow_admin_override":
 			if dec.Decode(&next.AllowAdminOverride) != nil {
+				return bad
+			}
+		case "allow_stale_review_dismissal":
+			if dec.Decode(&next.AllowStaleReviewDismissal) != nil {
 				return bad
 			}
 		default:
@@ -114,21 +119,23 @@ type PRMergeOptions struct {
 // independent-review evidence. It is a readiness report, never itself
 // permission to merge.
 type PRMergeReport struct {
-	Repo              string   `json:"repo"`
-	PR                int      `json:"pr"`
-	Head              string   `json:"head"`
-	Base              string   `json:"base"`
-	Ready             bool     `json:"ready"`
-	NeedsReview       bool     `json:"needs_review"`
-	Approvals         []string `json:"current_head_approvals"`
-	Blockers          []string `json:"blockers"`
-	IndependentReview string   `json:"independent_review"`
-	Reviewer          string   `json:"reviewer,omitempty"`
-	Paused            string   `json:"paused,omitempty"`
-	AdminOverride     bool     `json:"admin_override,omitempty"`
-	State             string   `json:"state"`
-	MergeCommit       string   `json:"merge_commit,omitempty"`
-	Error             string   `json:"error,omitempty"`
+	Repo                  string   `json:"repo"`
+	PR                    int      `json:"pr"`
+	Head                  string   `json:"head"`
+	Base                  string   `json:"base"`
+	Ready                 bool     `json:"ready"`
+	NeedsReview           bool     `json:"needs_review"`
+	Approvals             []string `json:"current_head_approvals"`
+	Blockers              []string `json:"blockers"`
+	IndependentReview     string   `json:"independent_review"`
+	Reviewer              string   `json:"reviewer,omitempty"`
+	Paused                string   `json:"paused,omitempty"`
+	AdminOverride         bool     `json:"admin_override,omitempty"`
+	StaleChangesRequested []string `json:"stale_changes_requested,omitempty"`
+	StaleReviewsDismissed []string `json:"stale_reviews_dismissed,omitempty"`
+	State                 string   `json:"state"`
+	MergeCommit           string   `json:"merge_commit,omitempty"`
+	Error                 string   `json:"error,omitempty"`
 }
 
 // mergeEvidence classifies the controller-admitted review evidence for the
@@ -150,6 +157,36 @@ func mergeEvidence(ctx context.Context, l *Ledger, repo string, pr int, head str
 		return "findings", a.Reviewer, nil
 	}
 	return "clean", a.Reviewer, nil
+}
+
+func dismissStaleReviews(ctx context.Context, ids []string, message string, run func(context.Context, ...string) ([]byte, error)) error {
+	query := `mutation($id:ID!,$message:String!){dismissPullRequestReview(input:{pullRequestReviewId:$id,message:$message}){pullRequestReview{id state}}}`
+	for _, id := range ids {
+		if id == "" || !commentNodeIDPattern.MatchString(id) {
+			return fmt.Errorf("invalid stale review node id")
+		}
+		out, err := run(ctx, "api", "graphql", "--hostname", "github.com", "-f", "query="+query, "-f", "id="+id, "-f", "message="+message)
+		if err != nil {
+			return fmt.Errorf("GitHub review dismissal failed")
+		}
+		var r struct {
+			Errors []json.RawMessage
+			Data   struct {
+				DismissPullRequestReview struct {
+					PullRequestReview struct {
+						ID    string `json:"id"`
+						State string `json:"state"`
+					} `json:"pullRequestReview"`
+				} `json:"dismissPullRequestReview"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(out, &r) != nil || len(r.Errors) != 0 ||
+			r.Data.DismissPullRequestReview.PullRequestReview.ID != id ||
+			r.Data.DismissPullRequestReview.PullRequestReview.State != "DISMISSED" {
+			return fmt.Errorf("GitHub did not confirm review dismissal")
+		}
+	}
+	return nil
 }
 
 // GateProtectedMerge previews or applies one policy-gated squash merge,
@@ -195,6 +232,30 @@ func gateProtectedMerge(ctx context.Context, o PRMergeOptions, run func(context.
 	if gate.Head != o.Head {
 		return out, fmt.Errorf("current PR head differs from the expected head")
 	}
+	mergeKey := fmt.Sprintf("merge:%s#%d", strings.ToLower(o.Repo), o.PR)
+	hasReceipt := false
+	if _, found, err := noticeOutcome(ctx, l, scope, mergeKey); err != nil {
+		return out, err
+	} else if found {
+		hasReceipt = true
+	}
+	staleChanges := slices.Clone(gate.StaleChangesRequested)
+	staleDismissed := []string{}
+	if o.Apply && !hasReceipt && p.AllowStaleReviewDismissal && len(gate.staleReviewIDs) > 0 &&
+		!gate.CurrentChangesRequested && gate.Mergeable && gate.ChecksGreen && len(gate.Approvals) > 0 {
+		message := fmt.Sprintf("Superseded stale change request: current head %.12s has passing checks and a qualifying approval; requested fixes are in place.", o.Head)
+		if err := dismissStaleReviews(ctx, gate.staleReviewIDs, message, run); err != nil {
+			return out, fmt.Errorf("dismiss stale review: %w", err)
+		}
+		staleDismissed = append(staleDismissed, gate.StaleChangesRequested...)
+		gate, err = inspectReviewGate(ctx, o.Repo, o.PR, o.Bots, run)
+		if err != nil {
+			return out, err
+		}
+		if gate.Head != o.Head {
+			return out, fmt.Errorf("current PR head differs from expected after stale-review dismissal")
+		}
+	}
 	evidence, reviewer, err := mergeEvidence(ctx, l, o.Repo, o.PR, o.Head)
 	if err != nil {
 		return out, err
@@ -233,8 +294,9 @@ func gateProtectedMerge(ctx context.Context, o PRMergeOptions, run func(context.
 	out = PRMergeReport{Repo: o.Repo, PR: o.PR, Head: gate.Head, Base: gate.Base,
 		Ready: ready, NeedsReview: gate.NeedsReview,
 		Approvals: gate.Approvals, Blockers: blockers, IndependentReview: evidence,
-		Reviewer: reviewer, Paused: pauseReason, AdminOverride: override}
-	key := fmt.Sprintf("merge:%s#%d", strings.ToLower(o.Repo), o.PR)
+		Reviewer: reviewer, Paused: pauseReason, AdminOverride: override,
+		StaleChangesRequested: staleChanges, StaleReviewsDismissed: staleDismissed}
+	key := mergeKey
 	if receipt, found, err := noticeOutcome(ctx, l, scope, key); err != nil {
 		return out, err
 	} else if found {
