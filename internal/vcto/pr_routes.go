@@ -150,5 +150,55 @@ func routePRs(r PRPoll, prs map[int]prSnapshot, old []PRJob) []PRJob {
 			keep(j)
 		}
 	}
+	// A CHANGES_REQUESTED decision can outlive the head it was submitted on
+	// (GitHub keeps the old review active while the PR advances). The original
+	// change-request event is gone from the change feed by then, so synthesize a
+	// fresh full review and remediate job at the current head. Skipped when a
+	// current remediate job already exists or the change request is ambiguous.
+	for _, n := range sortedSnapshotNumbers(prs) {
+		p := prs[n]
+		if p.State != "OPEN" || p.Head == "" || p.Items["draft"].State != "false" || p.Items["decision"].State != "CHANGES_REQUESTED" {
+			continue
+		}
+		reviewKey := ""
+		var reviewValue activityValue
+		count := 0
+		for k, v := range p.Items {
+			if strings.HasPrefix(k, "review:") && v.State == "CHANGES_REQUESTED" {
+				count++
+				reviewKey, reviewValue = k, v
+			}
+		}
+		if count != 1 {
+			continue
+		}
+		hasRemediate := slices.ContainsFunc(jobs, func(j PRJob) bool {
+			return j.Number == n && j.Head == p.Head && j.Action == "remediate"
+		})
+		if hasRemediate {
+			continue
+		}
+		hasReview := slices.ContainsFunc(jobs, func(j PRJob) bool {
+			return j.Number == n && j.Head == p.Head && j.Action == "review"
+		})
+		if !hasReview {
+			rv := PRJob{Number: n, Head: p.Head, Action: "review", ObservedAt: r.ObservedAt}
+			rv.ID = rv.key(r.Repo)
+			keep(rv)
+		}
+		rm := PRJob{Number: n, Head: p.Head, Action: "remediate", ObservedAt: r.ObservedAt,
+			Sources: map[string]activityValue{reviewKey: reviewValue}}
+		rm.ID = rm.key(r.Repo)
+		keep(rm)
+	}
 	return jobs
+}
+
+func sortedSnapshotNumbers(prs map[int]prSnapshot) []int {
+	out := make([]int, 0, len(prs))
+	for n := range prs {
+		out = append(out, n)
+	}
+	slices.Sort(out)
+	return out
 }

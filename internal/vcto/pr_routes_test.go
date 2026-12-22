@@ -165,3 +165,37 @@ func TestPRJobConflictCurrent(t *testing.T) {
 		t.Fatal("conflict job current on merged PR")
 	}
 }
+
+func TestPRRouteRecreatesReviewAndRemediateAtNewHead(t *testing.T) {
+	headA := strings.Repeat("a", 40)
+	headB := strings.Repeat("b", 40)
+	now := time.Now().UTC()
+	snap := func(head string) map[int]prSnapshot {
+		return map[int]prSnapshot{7: {State: "OPEN", Head: head, Items: map[string]activityValue{
+			"draft": {State: "false"}, "decision": {State: "CHANGES_REQUESTED"},
+			"review:R1": {State: "CHANGES_REQUESTED", UpdatedAt: "2026-12-22T08:24:03Z"},
+		}}}
+	}
+	actions := func(jobs []PRJob) map[string]PRJob {
+		out := map[string]PRJob{}
+		for _, j := range jobs {
+			out[j.Action] = j
+		}
+		return out
+	}
+	jobs := routePRs(PRPoll{Repo: "demo/api", ObservedAt: now}, snap(headA), nil)
+	got := actions(jobs)
+	if len(jobs) != 2 || got["review"].Head != headA || got["remediate"].Head != headA || got["remediate"].Sources["review:R1"].UpdatedAt != "2026-12-22T08:24:03Z" {
+		t.Fatalf("initial synthetic jobs = %+v", jobs)
+	}
+	if replay := routePRs(PRPoll{Repo: "demo/api", ObservedAt: now.Add(30 * time.Second)}, snap(headA), jobs); len(replay) != 2 {
+		t.Fatalf("replay duplicated jobs: %+v", replay)
+	}
+	// Head moves without a new review event; the old jobs are dropped and a
+	// fresh review + remediate pair is synthesized at the new head.
+	moved := routePRs(PRPoll{Repo: "demo/api", ObservedAt: now.Add(time.Minute)}, snap(headB), jobs)
+	got = actions(moved)
+	if len(moved) != 2 || got["review"].Head != headB || got["remediate"].Head != headB {
+		t.Fatalf("moved head jobs = %+v", moved)
+	}
+}
