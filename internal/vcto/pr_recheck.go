@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/Vala-Claims/temper/internal/prsandbox"
 )
 
 const (
@@ -342,13 +340,16 @@ func (p *prExecution) checkRecheck(ctx context.Context, o PRDispatchOptions, led
 		d.ReportReason = reason
 		return
 	}
-	locations := make([]prsandbox.Location, len(report.Findings))
-	for i, f := range report.Findings {
-		locations[i] = prsandbox.Location{Path: f.Path, Line: f.Line}
-	}
-	if !p.job.ReviewLocations(ctx, d.Launch.Workspace, locations) {
-		d.ReportReason = "unverified delta or invalid new finding location"
-		return
+	if len(report.Findings) > 0 {
+		ok, err := repairReviewLocations(ctx, p.job, d.Launch.Workspace, path, &report, data)
+		if err != nil {
+			d.ReportReason = "could not repair review finding locations"
+			return
+		}
+		if !ok {
+			d.ReportReason = "unverified delta or invalid new finding location"
+			return
+		}
 	}
 	current, snapshot, err := livePR(ctx, id.Repo, id.PR)
 	if err != nil || !job.current(snapshot, time.Now()) || current.BaseRefOID != p.job.Base || *current.IsCrossRepository || current.Author.Login != author {

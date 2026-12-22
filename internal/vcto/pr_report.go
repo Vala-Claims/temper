@@ -55,6 +55,48 @@ func reviewObject(data []byte, fields map[string]any) bool {
 	return len(fields) == 0 && err == nil && end == json.Delim('}') && d.Decode(new(any)) == io.EOF
 }
 
+// repairReviewLocations validates each finding independently against the pinned
+// diff. Findings whose location is not on an added line are dropped so one bad
+// line does not discard valid findings from the same report; if none remain the
+// report stays invalid. The repaired report file keeps the original identity and
+// any extra fields (for example recheck resolutions) and is rewritten only when
+// at least one finding was dropped.
+func repairReviewLocations(ctx context.Context, job prsandbox.Job, workspace, path string, report *reviewReport, raw []byte) (bool, error) {
+	if len(report.Findings) == 0 {
+		return true, nil
+	}
+	valid := make([]reviewFinding, 0, len(report.Findings))
+	for _, f := range report.Findings {
+		if job.ReviewLocations(ctx, workspace, []prsandbox.Location{{Path: f.Path, Line: f.Line}}) {
+			valid = append(valid, f)
+		}
+	}
+	if len(valid) == 0 {
+		return false, nil
+	}
+	if len(valid) == len(report.Findings) {
+		return true, nil
+	}
+	report.Findings = valid
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false, err
+	}
+	findings, err := json.Marshal(valid)
+	if err != nil {
+		return false, err
+	}
+	obj["findings"] = findings
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(path, append(out, '\n'), 0600); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // readReviewReport verifies local syntax and identity. Callers must still
 // verify the diff and current GitHub target before accepting either outcome.
 func readReviewReport(path string, want reviewIdentity) (reviewReport, string) {
@@ -126,13 +168,17 @@ func (p *prExecution) checkReview(ctx context.Context, ledger *Ledger, d *prDeci
 		d.ReportReason = "invalid review contract or identity"
 		return
 	}
-	locations := make([]prsandbox.Location, len(report.Findings))
-	for i, f := range report.Findings {
-		locations[i] = prsandbox.Location{Path: f.Path, Line: f.Line}
-	}
-	if !p.job.ReviewLocations(ctx, d.Launch.Workspace, locations) {
-		d.ReportReason = "unverified diff or invalid finding location"
-		return
+	if len(report.Findings) > 0 {
+		raw, _, _ := auxReportBytes(path)
+		ok, err := repairReviewLocations(ctx, p.job, d.Launch.Workspace, path, &report, raw)
+		if err != nil {
+			d.ReportReason = "could not repair review finding locations"
+			return
+		}
+		if !ok {
+			d.ReportReason = "unverified diff or invalid finding location"
+			return
+		}
 	}
 	current, snapshot, err := livePR(ctx, id.Repo, id.PR)
 	if err != nil || !job.current(snapshot, time.Now()) || current.BaseRefOID != p.job.Base || *current.IsCrossRepository || current.Author.Login != author {

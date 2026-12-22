@@ -465,7 +465,11 @@ Check `report_status` independently of `state: completed`:
   accepted path or count. An absent status is not a clean review either.
 
 Validation does not prove the findings are correct. It does not post a review,
-change an issue, approve a merge or automatically retry the job.
+change an issue or approve a merge. Findings whose location is not on an added
+diff line are dropped individually so one bad location does not discard valid
+findings; the repaired report is re-admitted under the same identity. If no
+valid findings remain, one bounded worker retry is attempted with a repair
+prompt, and a still-invalid report remains blocked/escalated for inspection.
 
 #### Publish one inline finding (separate opt-in)
 

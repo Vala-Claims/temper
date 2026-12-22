@@ -738,6 +738,50 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 			pr.checkInvestigate(ctx, d, j, latest.Author.Login, investigateChecks)
 		}
 	}
+	if err == nil && pr.identity != nil && launched.State == "completed" && launched.Workspace != "" &&
+		d.ReportStatus == "invalid" && d.AcceptedReportPath == "" && ctx.Err() == nil &&
+		(strings.Contains(d.ReportReason, "invalid finding location") || strings.Contains(d.ReportReason, "invalid new finding location")) &&
+		(j.Action == "review" || j.Action == "incremental") {
+		retryJobID := j.ID + ":repair1"
+		timeoutCtx, timeoutCancel := context.WithTimeout(ctx, time.Hour)
+		acquired, _, reserveErr := ledger.ReservePRSerial(timeoutCtx, o.Repo, j.Number, maxPRConcurrency(o), worker, retryJobID, time.Now(), time.Now().Add(time.Hour))
+		timeoutCancel()
+		if reserveErr == nil && acquired {
+			retryPR := *pr
+			retryPR.reportRejected = false
+			retryGoal := goal + "\n\nREPAIR: Your previous review report was rejected because one or more findings used a line that is not an added (+) line in temper-pr.diff. Re-read the pinned diff and rewrite the report using only findings on added lines (or \"no_findings\" with an empty findings array if none). Keep the required report identity unchanged and do not change any other fields."
+			retryLaunch, retryErr := launchDispatch(ctx, ledger, o.Config, dispatchInput{Request: req, Workers: workers.workers}, workers.quota, root, retryJobID, worker, o.Policy.Models[worker], retryGoal, false, &retryPR)
+			finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			if retryLaunch.RunID != "" {
+				if retryLaunch.State == run.StateCompleted || retryLaunch.State == run.StateFailed || retryLaunch.State == run.StateCancelled {
+					_, _ = ledger.ReleasePRSerial(finishCtx, o.Repo, j.Number, worker, retryLaunch.State+":"+retryLaunch.RunID)
+				}
+			} else {
+				_, _ = ledger.ReleasePRSerial(finishCtx, o.Repo, j.Number, worker, "no_launch:"+retryJobID)
+			}
+			finishCancel()
+			if retryErr == nil && retryLaunch.RunID != "" {
+				launched = retryLaunch
+				d.Launch = &launched
+				d.State = launched.State
+				d.ReportPath = filepath.Join(launched.Workspace, "temper-pr-report.md")
+				d.ReportPresent = false
+				if info, statErr := os.Lstat(d.ReportPath); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+					d.ReportPresent = true
+				}
+				d.FindingIDs, d.FindingCount, d.AcceptedReportPath = nil, nil, ""
+				d.ReportStatus, d.ReportReason = "", ""
+				pr.reportRejected = false
+				if launched.State == "completed" && launched.Workspace != "" {
+					if recheck {
+						pr.checkRecheck(ctx, o, ledger, d, j, latest.Author.Login, identity, priorFindings)
+					} else {
+						pr.checkReview(ctx, ledger, d, j, latest.Author.Login, identity)
+					}
+				}
+			}
+		}
+	}
 	if (j.Action == "remediate" || j.Action == "conflict") && launched.Workspace != "" && launched.State == "completed" {
 		outcome, changed, reason, verifyErr := verifyRemediationWorktree(ctx, root, launched.Workspace, j.Head, baseBefore)
 		if verifyErr != nil {

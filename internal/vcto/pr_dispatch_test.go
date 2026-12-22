@@ -122,8 +122,8 @@ fi
 	check(t, "already_reserved")
 
 	for _, tc := range []struct{ mode, want string }{
-		{"clean", "no_findings"}, {"incremental", "findings"}, {"actionable", "findings"}, {"outside", "invalid"},
-		{"moved", "invalid"}, {"unavailable", "invalid"}, {"unsafe", "invalid"},
+		{"clean", "no_findings"}, {"incremental", "findings"}, {"actionable", "findings"}, {"outside", "findings"},
+		{"retry", "findings"}, {"moved", "invalid"}, {"unavailable", "invalid"}, {"unsafe", "invalid"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			o.DB = filepath.Join(t.TempDir(), "ledger.db")
@@ -161,6 +161,13 @@ fi
 						r.Findings = []reviewFinding{{"review.go", 1, "medium", "private evidence"}}
 						if tc.mode == "outside" {
 							r.Findings = append(r.Findings, reviewFinding{"review.go", 2, "high", "not in diff"})
+						}
+					case "retry":
+						r.Result = "findings"
+						if strings.Contains(goal, "REPAIR:") {
+							r.Findings = []reviewFinding{{"review.go", 1, "high", "repaired location"}}
+						} else {
+							r.Findings = []reviewFinding{{"review.go", 2, "high", "not in diff"}}
 						}
 					case "moved":
 						t.Setenv("PR_FIXTURE", strings.ReplaceAll(live, head, strings.Repeat("c", 40)))
