@@ -1,8 +1,11 @@
 package vcto
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os/exec"
 	"slices"
 	"strings"
@@ -19,12 +22,50 @@ type PRMergePolicy struct {
 }
 
 func (p *PRMergePolicy) UnmarshalJSON(data []byte) error {
+	bad := fmt.Errorf("invalid PR merge policy")
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return bad
+	}
 	var next PRMergePolicy
-	if !reviewObject(data, map[string]any{
-		"repo": &next.Repo, "branches": &next.Branches, "allow_merge": &next.AllowMerge,
-		"allow_admin_override": &next.AllowAdminOverride,
-	}) {
-		return fmt.Errorf("invalid PR merge policy")
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok || seen[key] {
+			return bad
+		}
+		seen[key] = true
+		switch key {
+		case "repo":
+			if dec.Decode(&next.Repo) != nil {
+				return bad
+			}
+		case "branches":
+			if dec.Decode(&next.Branches) != nil {
+				return bad
+			}
+		case "allow_merge":
+			if dec.Decode(&next.AllowMerge) != nil {
+				return bad
+			}
+		case "allow_admin_override":
+			if dec.Decode(&next.AllowAdminOverride) != nil {
+				return bad
+			}
+		default:
+			return bad
+		}
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return bad
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		return bad
+	}
+	if !seen["repo"] || !seen["branches"] || !seen["allow_merge"] {
+		return bad
 	}
 	*p = next
 	return nil
