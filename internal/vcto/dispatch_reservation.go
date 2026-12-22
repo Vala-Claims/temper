@@ -77,7 +77,7 @@ func (l *Ledger) FinishDispatch(ctx context.Context, req DispatchRequest, jobID,
 	if strings.TrimSpace(jobID) == "" || strings.TrimSpace(outcome) == "" || !teamPattern.MatchString(worker) {
 		return false, fmt.Errorf("dispatch completion requires a job, worker and verified outcome")
 	}
-	r, err := l.db.ExecContext(ctx, `UPDATE action_journal SET outcome=? WHERE scope=? AND action_key=? AND owner=? AND outcome=''`, outcome, dispatchJournalScope, dispatchJobKey(req, jobID), worker)
+	r, err := l.db.ExecContext(ctx, `UPDATE action_journal SET outcome=?, outcome_ns=? WHERE scope=? AND action_key=? AND owner=? AND outcome=''`, outcome, time.Now().UnixNano(), dispatchJournalScope, dispatchJobKey(req, jobID), worker)
 	if err != nil {
 		return false, err
 	}

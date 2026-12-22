@@ -108,13 +108,19 @@ func TestBuildAlertConditions(t *testing.T) {
 			{Job: "pr-held", Held: true, LeaseUntil: now.Add(-time.Minute)},
 			{Job: "pr-old", Held: true, LeaseUntil: now.Add(time.Hour), HeldSince: now.Add(-45 * time.Minute), HeldSinceKnown: true},
 			{Job: "pr-fresh", Held: true, LeaseUntil: now.Add(time.Hour), HeldSince: now.Add(-time.Minute), HeldSinceKnown: true},
-			{Job: "pr-failed", Outcome: "failed: worker exit status 1"},
+			{Job: "pr-failed", Outcome: "failed: worker exit status 1", FinishedAt: now.Add(-time.Minute), FinishedAtKnown: true},
+			{Job: "pr-old-failure", Outcome: "failed: worker exit status 1", FinishedAt: now.Add(-72 * time.Hour), FinishedAtKnown: true},
+			{Job: "pr-unknown-failure", Outcome: "failed: worker exit status 1"},
 			{Job: "pr-ok", Outcome: "completed"},
 		},
 		Deploys: []alertRun{
-			{ID: 10, WorkflowName: "Deploy to GCP", Conclusion: "failure", URL: "https://github.com/demo/api/actions/runs/10"},
+			{ID: 10, WorkflowName: "Deploy to GCP", Conclusion: "failure", URL: "https://github.com/demo/api/actions/runs/10",
+				CreatedAt: now.Add(-time.Minute).Format(time.RFC3339)},
 			{ID: 11, WorkflowName: "Deploy to GCP", Conclusion: "success"},
 			{ID: 12, WorkflowName: "Test", Conclusion: "failure"},
+			{ID: 13, WorkflowName: "Deploy to GCP", Conclusion: "failure",
+				CreatedAt: now.Add(-72 * time.Hour).Format(time.RFC3339)},
+			{ID: 14, WorkflowName: "Deploy to GCP", Conclusion: "failure"},
 		},
 		HeartbeatPresent: true,
 		HeartbeatAt:      now.Add(-30 * time.Minute),
@@ -143,8 +149,12 @@ func TestBuildAlertConditions(t *testing.T) {
 		alertKindStaleChange + "|pr#5",
 		alertKindStuckClaim + "|claim:pr-fresh",
 		alertKindWorkerFailure + "|claim:pr-ok",
+		alertKindWorkerFailure + "|claim:pr-old-failure",
+		alertKindWorkerFailure + "|claim:pr-unknown-failure",
 		alertKindDeployFailure + "|run:11",
 		alertKindDeployFailure + "|run:12",
+		alertKindDeployFailure + "|run:13",
+		alertKindDeployFailure + "|run:14",
 	} {
 		if _, ok := kinds[absent]; ok {
 			t.Fatalf("unexpected condition %s", absent)
@@ -348,13 +358,22 @@ func TestDetectAlertsPartialDelivery(t *testing.T) {
 	if err := writeHeartbeat(state, "demo/api", now); err != nil {
 		t.Fatal(err)
 	}
-	runs := `[{"databaseId":10,"workflowName":"Deploy to GCP","status":"completed","conclusion":"failure","url":"https://github.com/demo/api/actions/runs/10"}]`
+	runs := `[{"databaseId":10,"workflowName":"Deploy to GCP","status":"completed","conclusion":"failure","url":"https://github.com/demo/api/actions/runs/10","createdAt":"` + now.Add(-time.Minute).Format(time.RFC3339) + `"}]`
 	poster := &recordingPoster{failFor: map[string]bool{"slack:C0123456789": true}}
 	opts := AlertOptions{
 		Repo: "demo/api", DB: db, State: state, Policy: alertPolicy("demo/api"), Apply: true,
 		SlackToken: "fixture", TelegramToken: "fixture", Now: now,
 		run: alertRunner(t, `[]`, runs), poster: poster,
 	}
+	// The first pass is a baseline; the failure appears afterwards.
+	if _, err := DetectAlerts(t.Context(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeHeartbeat(state, "demo/api", now); err != nil {
+		t.Fatal(err)
+	}
+	opts.Now = now.Add(time.Minute)
+	opts.run = alertRunner(t, `[]`, `[{"databaseId":11,"workflowName":"Deploy to GCP","status":"completed","conclusion":"failure","url":"https://github.com/demo/api/actions/runs/11","createdAt":"`+now.Format(time.RFC3339)+`"}]`)
 	report, err := DetectAlerts(t.Context(), opts)
 	if err != nil {
 		t.Fatal(err)
@@ -371,7 +390,7 @@ func TestDetectAlertsPartialDelivery(t *testing.T) {
 	if deploy == nil || deploy.State != "notified" || len(deploy.Delivered) != 1 {
 		t.Fatalf("unexpected deployment alert: %+v", deploy)
 	}
-	if deploy.Link != "https://github.com/demo/api/actions/runs/10" {
+	if deploy.Link != "https://github.com/demo/api/actions/runs/11" {
 		t.Fatalf("missing run link: %+v", deploy)
 	}
 }
@@ -482,5 +501,95 @@ func TestAlertMessageOmitsUntrustedText(t *testing.T) {
 	long := Alert{Kind: alertKindBlocked, Subject: strings.Repeat("x", 500), Detail: strings.Repeat("y", 900)}
 	if len(alertMessage(&long)) > 1024 {
 		t.Fatalf("message not truncated: %d", len(alertMessage(&long)))
+	}
+}
+
+func TestDetectAlertsBaselinesExistingEvents(t *testing.T) {
+	now := time.Date(2026, 12, 22, 18, 0, 0, 0, time.UTC)
+	db := alertFixtureLedger(t)
+	state := filepath.Join(t.TempDir(), "pr-watch.json")
+	if err := writeHeartbeat(state, "demo/api", now); err != nil {
+		t.Fatal(err)
+	}
+	runs := `[{"databaseId":10,"workflowName":"Deploy to GCP","status":"completed","conclusion":"failure","url":"https://github.com/demo/api/actions/runs/10","createdAt":"` + now.Add(-time.Minute).Format(time.RFC3339) + `"}]`
+	poster := &recordingPoster{failFor: map[string]bool{}}
+	opts := AlertOptions{
+		Repo: "demo/api", DB: db, State: state, Policy: alertPolicy("demo/api"), Apply: true,
+		SlackToken: "fixture", Now: now, run: alertRunner(t, `[]`, runs), poster: poster,
+	}
+	report, err := DetectAlerts(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(poster.sent) != 0 {
+		t.Fatalf("the first pass replayed history: %v", poster.sent)
+	}
+	for _, a := range report.Alerts {
+		if a.Kind == alertKindDeployFailure && a.State != "baseline" {
+			t.Fatalf("existing failure not baselined: %+v", a)
+		}
+	}
+	// The same failure never fires later.
+	if err := writeHeartbeat(state, "demo/api", now.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	opts.Now = now.Add(10 * time.Minute)
+	report, err = DetectAlerts(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(poster.sent) != 0 {
+		t.Fatalf("a baselined failure fired later: %v", poster.sent)
+	}
+	for _, a := range report.Alerts {
+		if a.Kind == alertKindDeployFailure && a.State != "notified" {
+			t.Fatalf("baselined failure changed state: %+v", a)
+		}
+	}
+	// A new failure after the baseline fires once.
+	if err := writeHeartbeat(state, "demo/api", now.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	opts.Now = now.Add(20 * time.Minute)
+	opts.run = alertRunner(t, `[]`, `[{"databaseId":11,"workflowName":"Deploy to GCP","status":"completed","conclusion":"failure","url":"https://github.com/demo/api/actions/runs/11","createdAt":"`+now.Add(19*time.Minute).Format(time.RFC3339)+`"}]`)
+	report, err = DetectAlerts(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(poster.sent) != 2 || report.Alerts[0].State != "notified" {
+		t.Fatalf("a new failure did not fire: %+v %v", report.Alerts, poster.sent)
+	}
+	// The next pass does not repeat it.
+	if err := writeHeartbeat(state, "demo/api", now.Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	opts.Now = now.Add(30 * time.Minute)
+	before := len(poster.sent)
+	report, err = DetectAlerts(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(poster.sent) != before {
+		t.Fatalf("a one-shot failure repeated: %+v %v", report.Alerts, poster.sent)
+	}
+}
+
+func TestDetectAlertsIgnoresStaleFailures(t *testing.T) {
+	now := time.Date(2026, 12, 22, 18, 0, 0, 0, time.UTC)
+	policy := alertPolicy("demo/api")
+	claims := []DispatchClaim{
+		{Job: "pr-old", Outcome: "failed: run", FinishedAt: now.Add(-72 * time.Hour), FinishedAtKnown: true},
+		{Job: "pr-unknown", Outcome: "failed: run"},
+		{Job: "pr-fresh", Outcome: "failed: run", FinishedAt: now.Add(-time.Minute), FinishedAtKnown: true},
+	}
+	conditions := buildAlertConditions(now, policy, alertInputs{Claims: claims, HeartbeatPresent: true, HeartbeatAt: now})
+	found := map[string]bool{}
+	for _, c := range conditions {
+		if c.Kind == alertKindWorkerFailure {
+			found[c.Subject] = true
+		}
+	}
+	if len(found) != 1 || !found["claim:pr-fresh"] {
+		t.Fatalf("stale failures were not filtered: %+v", found)
 	}
 }

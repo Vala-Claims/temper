@@ -899,6 +899,19 @@ controlled fields — never pull request titles or bodies. Use the same private
 ledger as every other VCTO command, and never delete incident rows to force a
 re-notification.
 
+Conditions and events are different. A condition persists — a blocked pull
+request, a held claim, a stopped scanner — so it notifies once and stays
+suppressed until it recovers. An event is a one-shot fact — a worker that
+failed, a deployment that broke. An event is reported once, at the moment it
+is first observed, and never repeats. Finished claims and old workflow runs
+are permanent ledger history, so an event is only news inside the recent
+window (default 24 hours). The ledger records the time an outcome was
+written; a row with no recorded time is never reported as an event.
+
+The first apply pass is a baseline. It records what is already true and sends
+nothing, so enabling alerts never replays yesterday's failures. Later passes
+report only what changed.
+
 The example unit files (`deploy/systemd/temper-alerts.service` and
 `.timer`) run the check every five minutes. They are not enabled by shipping
 this feature; install and enable them deliberately.

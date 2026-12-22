@@ -77,14 +77,14 @@ func migrateLedger(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("not an empty VCTO database")
 		}
 		if _, err := tx.ExecContext(ctx, `CREATE TABLE observations (scope TEXT PRIMARY KEY, scan_ns INTEGER NOT NULL, data BLOB NOT NULL);
-CREATE TABLE action_journal (scope TEXT NOT NULL, action_key TEXT NOT NULL, owner TEXT NOT NULL, lease_until_ns INTEGER NOT NULL, outcome TEXT NOT NULL DEFAULT '', created_ns INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (scope,action_key));
+CREATE TABLE action_journal (scope TEXT NOT NULL, action_key TEXT NOT NULL, owner TEXT NOT NULL, lease_until_ns INTEGER NOT NULL, outcome TEXT NOT NULL DEFAULT '', created_ns INTEGER NOT NULL DEFAULT 0, outcome_ns INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (scope,action_key));
 CREATE TABLE snapshot_history (bucket_ns INTEGER NOT NULL, scope TEXT NOT NULL, generated_ns INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (scope, bucket_ns));
 CREATE TABLE pauses (pause_scope TEXT NOT NULL, target TEXT NOT NULL, until_ns INTEGER NOT NULL, reason TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '', created_ns INTEGER NOT NULL, PRIMARY KEY (pause_scope, target));
 CREATE TABLE alert_state (scope TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, first_seen_ns INTEGER NOT NULL DEFAULT 0, last_notified_ns INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, notified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (scope, kind, subject));
-PRAGMA user_version=5;`); err != nil {
+PRAGMA user_version=6;`); err != nil {
 			return err
 		}
-	case 1, 2, 3, 4, 5:
+	case 1, 2, 3, 4, 5, 6:
 		var tables int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('observations','action_journal')`).Scan(&tables); err != nil {
 			return err
@@ -99,6 +99,14 @@ PRAGMA user_version=5;`); err != nil {
 			}
 			if tables != 3 {
 				return fmt.Errorf("not a VCTO ledger")
+			}
+		}
+		if version < 6 {
+			// A recorded outcome needs its own timestamp: a claim can
+			// fail long after it was created, and only the finish time
+			// says whether a failure is news or history.
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE action_journal ADD COLUMN outcome_ns INTEGER NOT NULL DEFAULT 0;`); err != nil {
+				return err
 			}
 		}
 		if version == 1 {
@@ -127,7 +135,7 @@ PRAGMA user_version=5;`); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=5;`); err != nil {
+		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=6;`); err != nil {
 			return err
 		}
 	default:
@@ -209,7 +217,7 @@ func (l *Ledger) FinishAction(ctx context.Context, scope Enrollment, key, owner,
 	if outcome == "" {
 		return false, fmt.Errorf("action outcome is required")
 	}
-	r, err := l.db.ExecContext(ctx, `UPDATE action_journal SET outcome=? WHERE scope=? AND action_key=? AND owner=? AND outcome=''`, outcome, scope.key(), key, owner)
+	r, err := l.db.ExecContext(ctx, `UPDATE action_journal SET outcome=?, outcome_ns=? WHERE scope=? AND action_key=? AND owner=? AND outcome=''`, outcome, time.Now().UnixNano(), scope.key(), key, owner)
 	if err != nil {
 		return false, err
 	}
