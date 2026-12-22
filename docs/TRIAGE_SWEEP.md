@@ -849,6 +849,8 @@ errors and marks later ready PRs `deferred` for the next pass. Immediately
 before sending the pinned merge, Temper checks active `main` runs by status
 and refreshes recent runs. A pending or running deploy, unavailable status,
 or incomplete active-run listing blocks the write, even with admin override.
+A deployment that has been queued or running for more than two hours is
+abandoned rather than in progress, and never blocks a merge.
 
 Use the same private ledger for all scanners and pinned `pr-merge --apply`
 commands. They share a per-repository `merge-lock` for the whole pass. A
