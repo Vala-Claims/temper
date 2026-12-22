@@ -90,3 +90,27 @@ func TestReviewGate(t *testing.T) {
 		}
 	})
 }
+
+func TestReviewGateStaleChangesRequested(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	old := strings.Repeat("b", 40)
+	p := reviewPR{Number: 7, HeadRefOid: head, State: "OPEN", MergeStateStatus: "CLEAN", Mergeable: "MERGEABLE", ReviewDecision: "CHANGES_REQUESTED", BaseRefName: "main"}
+	p.Author.Login = "author"
+	stale := githubReview{ID: 1, NodeID: "PRR_stale", State: "CHANGES_REQUESTED", Commit: old, Association: "NONE", Submitted: time.Unix(10, 0)}
+	stale.User.Login, stale.User.Type = "cursor[bot]", "Bot"
+	approval := githubReview{ID: 2, NodeID: "PRR_approval", State: "APPROVED", Commit: head, Association: "MEMBER", Submitted: time.Unix(20, 0)}
+	approval.User.Login, approval.User.Type = "kyle", "User"
+	checks := []requiredCheck{{Name: "Test", Bucket: "pass", State: "SUCCESS"}}
+	var out ReviewGate
+	evaluateReviewGate(&out, p, []githubReview{stale, approval}, checks, nil)
+	if out.CurrentChangesRequested || !slices.Equal(out.StaleChangesRequested, []string{"cursor[bot]"}) || len(out.staleReviewIDs) != 1 || !slices.Equal(out.Approvals, []string{"kyle"}) || out.Ready {
+		t.Fatalf("stale change request gate = %+v", out)
+	}
+	current := stale
+	current.ID, current.NodeID, current.Commit = 3, "PRR_current", head
+	var out2 ReviewGate
+	evaluateReviewGate(&out2, p, []githubReview{current, approval}, checks, nil)
+	if !out2.CurrentChangesRequested || len(out2.StaleChangesRequested) != 0 || len(out2.staleReviewIDs) != 0 {
+		t.Fatalf("current change request gate = %+v", out2)
+	}
+}

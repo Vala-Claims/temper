@@ -23,6 +23,7 @@ type reviewPR struct {
 
 type githubReview struct {
 	ID          int64
+	NodeID      string `json:"node_id"`
 	State       string
 	Commit      string    `json:"commit_id"`
 	Association string    `json:"author_association"`
@@ -34,18 +35,21 @@ type requiredCheck struct{ Name, Bucket, State, Workflow string }
 
 // ReviewGate reports observed readiness, not authorization to merge.
 type ReviewGate struct {
-	Repo             string   `json:"repo"`
-	Number           int      `json:"number"`
-	Head             string   `json:"head"`
-	Base             string   `json:"base"`
-	Ready            bool     `json:"ready"`
-	NeedsReview      bool     `json:"needs_review"`
-	Approvals        []string `json:"current_head_approvals"`
-	Blockers         []string `json:"blockers"`
-	Reviewed         bool     `json:"reviewed"`
-	Mergeable        bool     `json:"mergeable"`
-	ChecksGreen      bool     `json:"checks_green"`
-	ChangesRequested bool     `json:"changes_requested,omitempty"`
+	Repo                    string   `json:"repo"`
+	Number                  int      `json:"number"`
+	Head                    string   `json:"head"`
+	Base                    string   `json:"base"`
+	Ready                   bool     `json:"ready"`
+	NeedsReview             bool     `json:"needs_review"`
+	Approvals               []string `json:"current_head_approvals"`
+	Blockers                []string `json:"blockers"`
+	Reviewed                bool     `json:"reviewed"`
+	Mergeable               bool     `json:"mergeable"`
+	ChecksGreen             bool     `json:"checks_green"`
+	ChangesRequested        bool     `json:"changes_requested,omitempty"`
+	CurrentChangesRequested bool     `json:"current_changes_requested,omitempty"`
+	StaleChangesRequested   []string `json:"stale_changes_requested,omitempty"`
+	staleReviewIDs          []string
 }
 
 // OverrideEligible reports whether the operator-configured admin override
@@ -158,9 +162,18 @@ func evaluateReviewGate(out *ReviewGate, p reviewPR, reviews []githubReview, che
 	}
 	out.Reviewed = reviewedHead
 	changesRequested := p.ReviewDecision == "CHANGES_REQUESTED"
+	currentChangesRequested := false
 	for login, r := range latest {
 		if r.State == "CHANGES_REQUESTED" {
 			changesRequested = true
+			if r.Commit != "" && r.Commit != p.HeadRefOid {
+				out.StaleChangesRequested = append(out.StaleChangesRequested, login)
+				if r.NodeID != "" {
+					out.staleReviewIDs = append(out.staleReviewIDs, r.NodeID)
+				}
+			} else {
+				currentChangesRequested = true
+			}
 			out.Blockers = append(out.Blockers, "unresolved changes requested by "+login)
 			continue
 		}
@@ -177,6 +190,9 @@ func evaluateReviewGate(out *ReviewGate, p reviewPR, reviews []githubReview, che
 		out.Approvals = append(out.Approvals, login)
 	}
 	out.ChangesRequested = changesRequested
+	out.CurrentChangesRequested = currentChangesRequested
+	slices.Sort(out.StaleChangesRequested)
+	slices.Sort(out.staleReviewIDs)
 	slices.Sort(out.Approvals)
 	out.NeedsReview = len(out.Approvals) == 0 && !changesRequested
 	if len(out.Approvals) == 0 {

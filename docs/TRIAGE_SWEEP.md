@@ -791,6 +791,14 @@ unresolved CHANGES_REQUESTED review remains. Missing/stale independent Temper
 review evidence is waived in this mode; check failures, conflicts, unresolved
 change requests, base/head mismatches, and repository pauses still block.
 
+An explicit `"allow_stale_review_dismissal": true` reconciles a
+`CHANGES_REQUESTED` review left on an older commit (GitHub only auto-dismisses
+stale approvals, not change requests). On `--apply`, when the PR is mergeable
+and green, has a qualifying current-head approval, and has no current-head
+change request, Temper calls GraphQL `dismissPullRequestReview` with an audit
+message and re-inspects before merging. Current-head change requests are never
+dismissed; preview reports stale reviews without mutating GitHub.
+
 Preview (no write, no merge call):
 
 ```bash
