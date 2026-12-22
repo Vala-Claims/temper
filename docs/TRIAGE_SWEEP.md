@@ -858,6 +858,51 @@ before clearing an orphaned lock. Do not remove per-PR merge receipts or
 unverified claims. The runner timer scans every 2 minutes using `pr-merge.json`;
 remove the timer or set `allow_merge: false` to stop automatic merges.
 
+#### Unattended condition alerts
+
+`temper vcto alerts` reports unattended VCTO conditions: pull requests blocked
+by failing or pending checks, change requests at the current head, held or
+expired worker claims, failed workers, failed `main` deployments, and a
+scanner that stopped reporting. It runs independently of the workers and the
+merge scanner, so a stalled scanner can still be reported.
+
+Preview is read-only: it writes nothing, sends nothing, and needs neither a
+token nor the ledger. `--apply` delivers one message per destination and
+records the incident state in the shared ledger. Live delivery stays off until
+a policy names a destination and the operator supplies credentials.
+
+The watcher writes a heartbeat beside the PR checkpoint after every successful
+poll, including quiet polls, so a healthy scanner is distinguishable from a
+silent one. The checkpoint itself is never rewritten without a change, which
+keeps the dispatch path unit asleep.
+
+```json
+{
+  "repo": "example/project",
+  "blocked_after_seconds": 1800,
+  "stuck_after_seconds": 1800,
+  "stalled_after_seconds": 600,
+  "repeat_after_seconds": 86400,
+  "destinations": [
+    { "kind": "slack", "target": "C0123456789" },
+    { "kind": "telegram", "target": "-1001234567890" }
+  ]
+}
+```
+
+Thresholds are configurable; the defaults are 30 minutes for a blocked pull
+request or a stuck claim and 10 minutes for a stalled scanner. An incident
+notifies once, stays suppressed for the repeat window, and notifies again only
+after a verified recovery and a new occurrence. A failed destination never
+re-sends to a destination that already accepted the alert. Alerts carry only
+controlled fields — never pull request titles or bodies. Use the same private
+ledger as every other VCTO command, and never delete incident rows to force a
+re-notification.
+
+The example unit files (`deploy/systemd/temper-alerts.service` and
+`.timer`) run the check every five minutes. They are not enabled by shipping
+this feature; install and enable them deliberately.
+
 #### Merge-conflict resolution
 
 For a `conflict` job, the dispatcher launches an independent build-role worker at

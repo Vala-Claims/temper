@@ -1,0 +1,13 @@
+[Unit]
+Description=Temper unattended VCTO condition alerts
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=2min
+Environment=PATH=%h/.local/bin:%h/.opencode/bin:%h/.bun/bin:%h/go/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TEMPER_ALERT_REPO=example/project
+Environment=TEMPER_ALERT_POLICY=%h/.config/temper/vcto/alert-policy.json
+Environment=SLACK_BOT_TOKEN=
+Environment=TELEGRAM_BOT_TOKEN=
+ExecStart=%h/.local/bin/temper vcto alerts --repo ${TEMPER_ALERT_REPO} --state %h/.config/temper/vcto/pr-watch.json --db %h/.config/temper/vcto/vcto.db --policy ${TEMPER_ALERT_POLICY} --apply
