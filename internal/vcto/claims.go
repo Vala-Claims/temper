@@ -32,17 +32,33 @@ type DispatchClaim struct {
 // oldest first. This is the single truth both the CLI and the dashboard read;
 // nothing here invents capacity or outcomes.
 func (l *Ledger) DispatchClaims(ctx context.Context) ([]DispatchClaim, error) {
+	withOutcomeNS := true
 	rows, err := l.db.QueryContext(ctx, `SELECT action_key, owner, lease_until_ns, outcome, created_ns, outcome_ns FROM action_journal WHERE scope=? ORDER BY created_ns ASC, action_key ASC`, dispatchJournalScope)
 	if err != nil {
-		return nil, err
+		// A read-only consumer may open a ledger that predates the
+		// outcome timestamp. Its rows then have no finish time, which
+		// is unknown rather than guessed.
+		if !strings.Contains(err.Error(), "no such column") {
+			return nil, err
+		}
+		withOutcomeNS = false
+		rows, err = l.db.QueryContext(ctx, `SELECT action_key, owner, lease_until_ns, outcome, created_ns FROM action_journal WHERE scope=? ORDER BY created_ns ASC, action_key ASC`, dispatchJournalScope)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer rows.Close()
 	out := []DispatchClaim{}
 	for rows.Next() {
 		var key, outcome string
 		var worker string
-		var leaseNS, createdNS, outcomeNS int64
-		if err := rows.Scan(&key, &worker, &leaseNS, &outcome, &createdNS, &outcomeNS); err != nil {
+		var leaseNS, createdNS int64
+		var outcomeNS int64
+		dest := []any{&key, &worker, &leaseNS, &outcome, &createdNS}
+		if withOutcomeNS {
+			dest = append(dest, &outcomeNS)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		parts := strings.SplitN(key, "\x00", 3)
