@@ -757,12 +757,20 @@ records `action: "recheck"`, `report_status: "rechecked"`, per-finding
 so the *next* push correlates against them.
 
 Guards:
-- **Stale evidence:** the newest accepted findings run must sit at the
-  previous head; otherwise the job returns `needs_input` (run a fresh full
-  review) instead of correlating unverifiable input.
+- **Skipped pushes and missing reviews:** when `review` is allowed, a delta
+  without an accepted baseline at the previous head becomes a full review
+  against the merge base. With only `incremental` allowed, stale findings
+  still return `needs_input`. A valid previous-head review keeps the normal
+  delta or recheck path.
+- **Recovery:** a scan without `--latest` also proposes a full review for an
+  open, non-draft head without a review job or accepted evidence. It uses the
+  checkpoint observation time, not the dispatch clock. Preview and apply use
+  the same per-head job ID as an ordinary full review, so a held or completed
+  claim prevents duplicate launches. The watcher remains the only checkpoint
+  writer. Only accepted findings can feed subsequent auto remediation.
 - **Self-review:** the builder is excluded by review-role gating, and the last
-  remediation **fixer** is excluded from recheck selection, so a worker never
-  re-reviews their own fix. Duplicate/replayed jobs stay `already_reserved`
+  remediation **fixer** is excluded from full reviews and rechecks, so a worker
+  never re-reviews their own fix. Replayed jobs stay `already_reserved`
   across restarts (the ledger is the state).
 - **Bounded cycles:** every completed remediation consumes one cycle for that
   PR (ledger record). The policy `max_cycles` (default 3, range 1-10) bounds
