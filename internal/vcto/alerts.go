@@ -27,6 +27,7 @@ const (
 	alertKindWorkerFailure = "worker_failure"
 	alertKindDeployFailure = "deploy_failure"
 	alertKindScanStalled   = "scan_stalled"
+	alertKindBaseline      = "_baseline"
 	alertDefaultRepeat     = 24 * time.Hour
 	alertMaxBlockers       = 5
 	alertMaxSubjectLength  = 200
@@ -34,6 +35,7 @@ const (
 	alertDefaultBlocked    = 30 * time.Minute
 	alertDefaultStuck      = 30 * time.Minute
 	alertDefaultStalled    = 10 * time.Minute
+	alertDefaultRecent     = 24 * time.Hour
 )
 
 // AlertDestination is one opt-in delivery target. Slack targets are channel
@@ -51,6 +53,7 @@ type AlertPolicy struct {
 	StuckAfterSeconds   int                `json:"stuck_after_seconds,omitempty"`
 	StalledAfterSeconds int                `json:"stalled_after_seconds,omitempty"`
 	RepeatAfterSeconds  int                `json:"repeat_after_seconds,omitempty"`
+	RecentWindowSeconds int                `json:"recent_window_seconds,omitempty"`
 	Destinations        []AlertDestination `json:"destinations"`
 }
 
@@ -107,6 +110,15 @@ func (p *AlertPolicy) stalledAfter() time.Duration {
 	return alertDefaultStalled
 }
 
+// recentWindow bounds how far back a one-shot event may be reported. A
+// worker that failed last week is history; a failure minutes ago is news.
+func (p *AlertPolicy) recentWindow() time.Duration {
+	if p.RecentWindowSeconds > 0 {
+		return time.Duration(p.RecentWindowSeconds) * time.Second
+	}
+	return alertDefaultRecent
+}
+
 func (p *AlertPolicy) repeatAfter() time.Duration {
 	if p.RepeatAfterSeconds > 0 {
 		return time.Duration(p.RepeatAfterSeconds) * time.Second
@@ -127,6 +139,8 @@ type Alert struct {
 	AgeSeconds int64     `json:"age_seconds"`
 	Due        bool      `json:"due"`
 	State      string    `json:"state"`
+	Event      bool      `json:"event,omitempty"`
+	Baseline   bool      `json:"baseline,omitempty"`
 	Recurrence bool      `json:"recurrence,omitempty"`
 	Delivered  []string  `json:"delivered,omitempty"`
 	Recovered  bool      `json:"recovered,omitempty"`
@@ -180,6 +194,15 @@ type alertRun struct {
 	URL          string `json:"url"`
 	CreatedAt    string `json:"createdAt"`
 	HeadSHA      string `json:"headSha"`
+}
+
+// createdAt parses the run time. An unparsable time is unknown, never now.
+func (r alertRun) createdAt() (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(r.CreatedAt))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.UTC(), true
 }
 
 // alertInputs is the pure evidence set a pass reasons about.
@@ -247,6 +270,10 @@ func DetectAlerts(ctx context.Context, o AlertOptions) (AlertReport, error) {
 	if err != nil {
 		return report, err
 	}
+	// The first pass after enabling is a baseline: it records what is
+	// already true without sending it. Enabling alerts must not replay
+	// yesterday's failures.
+	baseline := !states[alertStateKey(alertKindBaseline, "alerts")].Notified
 	for _, c := range conditions {
 		key := alertStateKey(c.Kind, c.Subject)
 		st := states[key]
@@ -256,6 +283,23 @@ func DetectAlerts(ctx context.Context, o AlertOptions) (AlertReport, error) {
 			FirstSeen: first.UTC(), State: "new",
 		}
 		switch {
+		case c.Event:
+			// A one-shot fact is reported once, at the moment it is
+			// first observed. It never repeats and never recovers.
+			if first.IsZero() {
+				first = now
+			}
+			alert.Event = true
+			switch {
+			case st.Notified:
+				alert.State = "notified"
+			case baseline:
+				alert.State = "baseline"
+				alert.Baseline = true
+			default:
+				alert.State = "new"
+				alert.Due = true
+			}
 		case st.Active:
 			// An open incident keeps its first-seen time and stays
 			// suppressed until the repeat window elapses.
@@ -281,9 +325,10 @@ func DetectAlerts(ctx context.Context, o AlertOptions) (AlertReport, error) {
 		alert.AgeSeconds = int64(now.Sub(first) / time.Second)
 		report.Alerts = append(report.Alerts, alert)
 	}
-	// Conditions that disappeared end their incident.
+	// Conditions that disappeared end their incident. A one-shot event
+	// simply ages out of the window; that is not a recovery.
 	for key, st := range states {
-		if !st.Active {
+		if !st.Active || isAlertEventKind(st.Kind) {
 			continue
 		}
 		if !hasCondition(conditions, key) {
@@ -302,6 +347,9 @@ func DetectAlerts(ctx context.Context, o AlertOptions) (AlertReport, error) {
 
 var zeroTime = time.Time{}
 
+// alertCondition is one detected condition. An event is a one-shot fact — a
+// worker that failed, a deployment that broke. A state is a condition that
+// persists — a blocked pull request, a stuck claim, a stalled scanner.
 type alertCondition struct {
 	Kind      string
 	Subject   string
@@ -311,6 +359,7 @@ type alertCondition struct {
 	Link      string
 	Threshold time.Duration
 	FirstSeen time.Time
+	Event     bool
 }
 
 func hasCondition(conditions []alertCondition, key string) bool {
@@ -323,6 +372,12 @@ func hasCondition(conditions []alertCondition, key string) bool {
 }
 
 func alertStateKey(kind, subject string) string { return kind + "\x00" + subject }
+
+// isAlertEventKind reports whether a kind is a one-shot fact rather than a
+// persistent condition.
+func isAlertEventKind(kind string) bool {
+	return kind == alertKindWorkerFailure || kind == alertKindDeployFailure
+}
 
 func sortAlerts(alerts []Alert) {
 	for i := 1; i < len(alerts); i++ {
@@ -346,6 +401,7 @@ func buildAlertConditions(now time.Time, policy *AlertPolicy, in alertInputs) []
 	blockedAfter := policy.blockedAfter()
 	stuckAfter := policy.stuckAfter()
 	stalledAfter := policy.stalledAfter()
+	recentWindow := policy.recentWindow()
 	for _, p := range in.PRs {
 		if p.Number < 1 || p.IsDraft {
 			continue
@@ -383,8 +439,15 @@ func buildAlertConditions(now time.Time, policy *AlertPolicy, in alertInputs) []
 		}
 		outcome := strings.ToLower(c.Outcome)
 		if c.Outcome != "" && (strings.Contains(outcome, "fail") || strings.Contains(outcome, "timeout")) {
+			// A finished claim is permanent audit history. Only a
+			// failure recorded inside the recent window is news; an
+			// unknown finish time is never reported.
+			if !c.FinishedAtKnown || now.Sub(c.FinishedAt) > recentWindow {
+				continue
+			}
 			out = append(out, alertCondition{Kind: alertKindWorkerFailure, Subject: subject,
-				Detail: "worker failed or timed out", Threshold: 0})
+				Detail: "worker failed or timed out", Threshold: 0, Event: true,
+				FirstSeen: c.FinishedAt})
 		}
 	}
 	for _, r := range in.Deploys {
@@ -392,9 +455,13 @@ func buildAlertConditions(now time.Time, policy *AlertPolicy, in alertInputs) []
 			continue
 		}
 		if strings.EqualFold(r.Conclusion, "failure") || strings.EqualFold(r.Conclusion, "timed_out") {
+			created, known := r.createdAt()
+			if !known || now.Sub(created) > recentWindow {
+				continue
+			}
 			out = append(out, alertCondition{Kind: alertKindDeployFailure,
 				Subject: fmt.Sprintf("run:%d", r.ID), Detail: "main deployment failed",
-				Link: r.URL, Threshold: 0})
+				Link: r.URL, Threshold: 0, Event: true, FirstSeen: created})
 		}
 	}
 	switch {
@@ -674,6 +741,20 @@ func deliverAlerts(ctx context.Context, o AlertOptions, scope Enrollment, report
 			a.State = "cleared"
 			continue
 		}
+		if a.Baseline {
+			// The first pass records what is already true. A one-shot
+			// event is marked as already reported so it never fires
+			// later; a condition keeps its incident open.
+			notified := st.Notified
+			if a.Event {
+				notified = true
+			}
+			if err := l.RecordAlertState(ctx, scope, a.Kind, a.Subject, a.FirstSeen, st.LastNotified, true, notified); err != nil {
+				return err
+			}
+			a.State = "baseline"
+			continue
+		}
 		if !a.Due {
 			lastNotified, notified := st.LastNotified, st.Notified
 			if a.Recurrence {
@@ -711,6 +792,10 @@ func deliverAlerts(ctx context.Context, o AlertOptions, scope Enrollment, report
 		if err := l.RecordAlertState(ctx, scope, a.Kind, a.Subject, a.FirstSeen, now, true, true); err != nil {
 			return err
 		}
+	}
+	// Mark the pass so the next one is not a baseline any more.
+	if err := l.RecordAlertState(ctx, scope, alertKindBaseline, "alerts", report.Now, report.Now, false, true); err != nil {
+		return err
 	}
 	return nil
 }

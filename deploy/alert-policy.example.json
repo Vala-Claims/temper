@@ -4,6 +4,7 @@
   "stuck_after_seconds": 1800,
   "stalled_after_seconds": 600,
   "repeat_after_seconds": 86400,
+  "recent_window_seconds": 86400,
   "destinations": [
     { "kind": "slack", "target": "C0123456789" },
     { "kind": "telegram", "target": "-1001234567890" }

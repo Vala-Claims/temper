@@ -21,13 +21,18 @@ type DispatchClaim struct {
 	LeaseUntil     time.Time `json:"lease_until"`
 	HeldSince      time.Time `json:"held_since,omitempty"`
 	HeldSinceKnown bool      `json:"held_since_known"`
+	// FinishedAt is when the outcome was recorded. Zero when the row was
+	// written before the ledger tracked outcome times — unknown, never a
+	// guess.
+	FinishedAt      time.Time `json:"finished_at,omitempty"`
+	FinishedAtKnown bool      `json:"finished_at_known"`
 }
 
 // DispatchClaims returns every dispatch reservation row for the ledger,
 // oldest first. This is the single truth both the CLI and the dashboard read;
 // nothing here invents capacity or outcomes.
 func (l *Ledger) DispatchClaims(ctx context.Context) ([]DispatchClaim, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT action_key, owner, lease_until_ns, outcome, created_ns FROM action_journal WHERE scope=? ORDER BY created_ns ASC, action_key ASC`, dispatchJournalScope)
+	rows, err := l.db.QueryContext(ctx, `SELECT action_key, owner, lease_until_ns, outcome, created_ns, outcome_ns FROM action_journal WHERE scope=? ORDER BY created_ns ASC, action_key ASC`, dispatchJournalScope)
 	if err != nil {
 		return nil, err
 	}
@@ -36,8 +41,8 @@ func (l *Ledger) DispatchClaims(ctx context.Context) ([]DispatchClaim, error) {
 	for rows.Next() {
 		var key, outcome string
 		var worker string
-		var leaseNS, createdNS int64
-		if err := rows.Scan(&key, &worker, &leaseNS, &outcome, &createdNS); err != nil {
+		var leaseNS, createdNS, outcomeNS int64
+		if err := rows.Scan(&key, &worker, &leaseNS, &outcome, &createdNS, &outcomeNS); err != nil {
 			return nil, err
 		}
 		parts := strings.SplitN(key, "\x00", 3)
@@ -56,6 +61,10 @@ func (l *Ledger) DispatchClaims(ctx context.Context) ([]DispatchClaim, error) {
 		if createdNS != 0 {
 			claim.HeldSince = time.Unix(0, createdNS).UTC()
 			claim.HeldSinceKnown = true
+		}
+		if outcomeNS != 0 {
+			claim.FinishedAt = time.Unix(0, outcomeNS).UTC()
+			claim.FinishedAtKnown = true
 		}
 		out = append(out, claim)
 	}
