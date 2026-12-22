@@ -17,11 +17,13 @@ type mergeFixture struct {
 	draft, dirty bool
 	decision     string
 	checkState   string
+	mergeState   string
 	reviews      string
 	mergeRefused bool
 	timeoutMerge bool
 	verifyOpen   bool
 	verifyFails  bool
+	allowAdmin   bool
 	mergeCalls   int
 }
 
@@ -50,6 +52,8 @@ func TestPRMergeGate(t *testing.T) {
 			mergeState := "CLEAN"
 			if f.dirty {
 				mergeState, mergeable = "DIRTY", "CONFLICTING"
+			} else if f.mergeState != "" {
+				mergeState = f.mergeState
 			}
 			return []byte(fmt.Sprintf(`{"number":3,"headRefOid":%q,"baseRefName":%q,"state":%q,"mergeStateStatus":%q,"reviewDecision":%q,"mergeable":%q,"isDraft":%t,"author":{"login":"dev"}}`,
 				f.head, f.base, state, mergeState, f.decision, mergeable, f.draft)), nil
@@ -57,10 +61,16 @@ func TestPRMergeGate(t *testing.T) {
 			return []byte(`[{"name":"ci","bucket":"pass","state":"` + f.checkState + `","workflow":"ci.yml"}]`), nil
 		case args[0] == "pr" && args[1] == "merge":
 			f.mergeCalls++
+			admin := false
 			for _, a := range args {
-				if strings.EqualFold(a, "--admin") || strings.Contains(strings.ToLower(a), "bypass") {
-					t.Fatalf("protection bypass attempted: %v", args)
+				if strings.EqualFold(a, "--admin") {
+					admin = true
+				} else if strings.Contains(strings.ToLower(a), "bypass") {
+					t.Fatalf("unexpected protection bypass argument: %v", args)
 				}
+			}
+			if admin != f.allowAdmin {
+				t.Fatalf("admin flag=%v, want %v: %v", admin, f.allowAdmin, args)
 			}
 			if !strings.Contains(joined, "--squash") || !strings.Contains(joined, "--match-head-commit "+head) {
 				t.Fatalf("merge not pinned to the exact head: %v", args)
@@ -246,6 +256,72 @@ func TestPRMergeGate(t *testing.T) {
 		if _, err := gate(o, true); err == nil || !strings.Contains(err.Error(), "already attempted") {
 			t.Fatalf("timed-out merge retried blindly: %v", err)
 		}
+	})
+	// Opt-in admin override: green checks + one current-head review, no
+	// unresolved change request, even when GitHub review rules block and the
+	// Temper independent-review evidence is stale.
+	defaultReviews := f.reviews
+	restoreOverrideFixture := func() {
+		f.decision, f.mergeState, f.reviews, f.allowAdmin = "APPROVED", "", defaultReviews, false
+	}
+	t.Run("admin override eligible", func(t *testing.T) {
+		f.decision, f.mergeState, f.allowAdmin = "REVIEW_REQUIRED", "BLOCKED", true
+		f.reviews = `[{"id":9,"commit_id":"` + head + `","state":"COMMENTED","author_association":"NONE","submitted_at":"2026-12-19T02:00:00Z","user":{"login":"independent-reviewer","type":"User"}}]`
+		defer restoreOverrideFixture()
+		o := opts(admit("override-stale", strings.Repeat("c", 40), "no_findings", nil, "independent"))
+		o.Policy.AllowAdminOverride = true
+		preview, err := gate(o, false)
+		if err != nil || !preview.Ready || !preview.AdminOverride || preview.IndependentReview != "stale" || len(preview.Blockers) != 0 {
+			t.Fatalf("override preview: %+v %v", preview, err)
+		}
+		merged, err := gate(o, true)
+		if err != nil || merged.State != "merged" || !merged.AdminOverride || merged.MergeCommit != mergeSHA {
+			t.Fatalf("override apply: %+v %v", merged, err)
+		}
+	})
+	t.Run("admin override default off refuses", func(t *testing.T) {
+		f.decision, f.mergeState = "REVIEW_REQUIRED", "BLOCKED"
+		f.reviews = `[{"id":9,"commit_id":"` + head + `","state":"COMMENTED","author_association":"NONE","submitted_at":"2026-12-19T02:00:00Z","user":{"login":"independent-reviewer","type":"User"}}]`
+		defer restoreOverrideFixture()
+		blocked(t, fresh(t), "review requirements are not satisfied")
+	})
+	t.Run("admin override still requires review", func(t *testing.T) {
+		f.decision, f.mergeState, f.allowAdmin = "REVIEW_REQUIRED", "BLOCKED", true
+		f.reviews = `[]`
+		defer restoreOverrideFixture()
+		o := fresh(t)
+		o.Policy.AllowAdminOverride = true
+		blocked(t, o, "no qualifying independent approval")
+	})
+	t.Run("admin override still blocks pending CI", func(t *testing.T) {
+		f.decision, f.mergeState, f.allowAdmin, f.checkState = "REVIEW_REQUIRED", "BLOCKED", true, "PENDING"
+		f.reviews = `[{"id":9,"commit_id":"` + head + `","state":"COMMENTED","author_association":"NONE","submitted_at":"2026-12-19T02:00:00Z","user":{"login":"independent-reviewer","type":"User"}}]`
+		defer func() {
+			restoreOverrideFixture()
+			f.checkState = "SUCCESS"
+		}()
+		o := fresh(t)
+		o.Policy.AllowAdminOverride = true
+		blocked(t, o, "required check is not successful")
+	})
+	t.Run("admin override still blocks changes requested", func(t *testing.T) {
+		f.decision, f.mergeState, f.allowAdmin = "CHANGES_REQUESTED", "BLOCKED", true
+		f.reviews = `[{"id":9,"commit_id":"` + head + `","state":"CHANGES_REQUESTED","author_association":"MEMBER","submitted_at":"2026-12-19T02:00:00Z","user":{"login":"kyle","type":"User"}}]`
+		defer restoreOverrideFixture()
+		o := fresh(t)
+		o.Policy.AllowAdminOverride = true
+		blocked(t, o, "changes requested")
+	})
+	t.Run("admin override still blocks conflict", func(t *testing.T) {
+		f.decision, f.mergeState, f.allowAdmin, f.dirty = "REVIEW_REQUIRED", "BLOCKED", true, true
+		f.reviews = `[{"id":9,"commit_id":"` + head + `","state":"COMMENTED","author_association":"NONE","submitted_at":"2026-12-19T02:00:00Z","user":{"login":"independent-reviewer","type":"User"}}]`
+		defer func() {
+			restoreOverrideFixture()
+			f.dirty = false
+		}()
+		o := fresh(t)
+		o.Policy.AllowAdminOverride = true
+		blocked(t, o, "clean, mergeable")
 	})
 	t.Run("unverified read-back", func(t *testing.T) {
 		f.verifyFails = true
