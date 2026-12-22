@@ -29,6 +29,35 @@ func (j PRJob) key(repo string) string {
 	return fmt.Sprintf("pr-%x", sha256.Sum256(append([]byte(strings.ToLower(repo)+"\x00"), data...)))
 }
 
+// fullReview uses the watcher's ordinary per-head key, never the delta's
+// previous revision or a new timestamp. A replay must hit the same claim.
+func (j PRJob) fullReview(repo string) PRJob {
+	full := PRJob{Number: j.Number, Head: j.Head, Action: "review", ObservedAt: j.ObservedAt}
+	full.ID = full.key(repo)
+	return full
+}
+
+// reviewCandidates covers open heads that have no review event (including
+// existing checkpoints). Never refresh an expired or pre-policy job with
+// the timestamp of an unrelated change. The consumer owns no checkpoint writes.
+func (c prCheckpoint) reviewCandidates() []PRJob {
+	jobs := slices.Clone(c.Jobs)
+	covered := make(map[int]bool)
+	for _, j := range jobs {
+		if (j.Action == "incremental" || j.Action == "review") && j.Head == c.PRs[j.Number].Head {
+			covered[j.Number] = true
+		}
+	}
+	for _, n := range sortedSnapshotNumbers(c.PRs) {
+		p := c.PRs[n]
+		if !covered[n] && p.State == "OPEN" && p.Items["draft"].State == "false" {
+			j := PRJob{Number: n, Head: p.Head, ObservedAt: c.LastChange}
+			jobs = append(jobs, j.fullReview(c.Repo))
+		}
+	}
+	return jobs
+}
+
 func (j PRJob) current(p prSnapshot, now time.Time) bool {
 	if j.ObservedAt.After(now) || now.Sub(j.ObservedAt) >= 24*time.Hour {
 		return false

@@ -209,6 +209,38 @@ func reconcileMerge(ctx context.Context, profile, id string) (string, error) {
 	return mergeStatus(ctx, session, id)
 }
 
+// routeReview resolves a candidate before capacity admission. Only the
+// dispatcher has the ledger; it never writes back to the watch checkpoint.
+func (l *Ledger) routeReview(ctx context.Context, o PRDispatchOptions, j PRJob, claimed map[string]DispatchClaim) (PRJob, bool) {
+	full := j.fullReview(o.Repo)
+	if _, ok := claimed[full.ID]; ok {
+		return full, true // held or finished: never fall back to the old delta
+	}
+	claim, reserved := claimed[j.ID]
+	if claim.Held {
+		return j, true // an in-flight delta may still produce evidence
+	}
+	a, _, found, err := l.latestReviewAdmission(ctx, o.Repo, j.Number)
+	if err != nil {
+		// A broken receipt is not a skipped push. Preserve the normal
+		// incremental needs_input diagnostic instead of widening the job.
+		return j, true
+	}
+	if found && a.Head == j.Head {
+		return j, reserved // keep replay receipts, skip already covered heads
+	}
+	if j.Action == "incremental" && !reserved && found && a.Head == j.Previous &&
+		gitHubHead.MatchString(a.Base) && o.Policy.allowsRoute("incremental") {
+		return j, true
+	}
+	// No baseline, a skipped push, or a finished delta without an admission.
+	return full, true
+}
+
+func (p PRPolicy) allowsRoute(action string) bool {
+	return len(p.Routes) == 0 || slices.Contains(p.Routes, action)
+}
+
 // DispatchPRJobs previews the watch checkpoint, or launches at most one approved
 // job. The checkpoint remains single-writer; only the launch ledger claims work.
 func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) error {
@@ -226,30 +258,40 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 	if checkpoint.Version != 1 || checkpoint.PRs == nil || !strings.EqualFold(checkpoint.Repo, o.Repo) {
 		return fmt.Errorf("incompatible PR checkpoint")
 	}
+	allowReview := o.Policy.allowsRoute("review")
+	candidates := checkpoint.Jobs
+	if allowReview && !o.Latest {
+		candidates = checkpoint.reviewCandidates()
+	}
 	var jobs []PRJob
 	now := time.Now()
-	for _, j := range checkpoint.Jobs {
+	for _, j := range candidates {
 		if j.ID != j.key(o.Repo) || j.Number < 1 || prGoals[j.Action] == "" || !gitHubHead.MatchString(j.Head) || (j.Action == "incremental" && !gitHubHead.MatchString(j.Previous)) {
 			return fmt.Errorf("invalid checkpoint job")
 		}
-		if (o.Job != "" && j.ID != o.Job) || (o.Latest && !j.ObservedAt.Equal(checkpoint.LastChange)) ||
-			j.ObservedAt.Before(o.Policy.NotBefore) || (len(o.Policy.Routes) > 0 && !slices.Contains(o.Policy.Routes, j.Action)) ||
-			!j.current(checkpoint.PRs[j.Number], now) {
+		if (o.Latest && !j.ObservedAt.Equal(checkpoint.LastChange)) || j.ObservedAt.Before(o.Policy.NotBefore) || !j.current(checkpoint.PRs[j.Number], now) {
+			continue
+		}
+		// A full review selected from preview must be addressable by its
+		// own ID even when the checkpoint contains only the delta.
+		canRecover := allowReview && j.Action == "incremental"
+		if !o.Policy.allowsRoute(j.Action) && !canRecover {
+			continue
+		}
+		if o.Job != "" && o.Job != j.ID && !(canRecover && o.Job == j.fullReview(o.Repo).ID) {
 			continue
 		}
 		jobs = append(jobs, j)
 	}
 	enc := json.NewEncoder(out)
-	if len(jobs) == 0 {
+	idle := func() error {
 		if o.Job != "" {
 			return fmt.Errorf("job not found, expired, superseded or excluded by policy")
 		}
 		return enc.Encode(map[string]any{"repo": o.Repo, "state": "idle", "apply": o.Apply})
 	}
-	if o.RefreshQuota {
-		if err := RefreshHermesQuota(ctx, o.HermesProfile); err != nil && o.Stderr != nil {
-			fmt.Fprintf(o.Stderr, "quota refresh warning: %v\n", err)
-		}
+	if len(jobs) == 0 {
+		return idle()
 	}
 	ledger, err := OpenLedger(ctx, o.DB)
 	if err != nil {
@@ -259,6 +301,38 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 	claims, err := ledger.DispatchClaims(ctx)
 	if err != nil {
 		return err
+	}
+	claimed := make(map[string]DispatchClaim)
+	for _, c := range claims {
+		if strings.EqualFold(c.Repo, o.Repo) {
+			claimed[c.Job] = c
+		}
+	}
+	if allowReview {
+		seen := make(map[string]bool)
+		routed := jobs[:0]
+		for _, j := range jobs {
+			if j.Action == "review" || j.Action == "incremental" {
+				var keep bool
+				j, keep = ledger.routeReview(ctx, o, j, claimed)
+				if !keep || !o.Policy.allowsRoute(j.Action) {
+					continue
+				}
+			}
+			if !seen[j.ID] && (o.Job == "" || o.Job == j.ID) {
+				seen[j.ID] = true
+				routed = append(routed, j)
+			}
+		}
+		jobs = routed
+		if len(jobs) == 0 {
+			return idle()
+		}
+	}
+	if o.RefreshQuota {
+		if err := RefreshHermesQuota(ctx, o.HermesProfile); err != nil && o.Stderr != nil {
+			fmt.Fprintf(o.Stderr, "quota refresh warning: %v\n", err)
+		}
 	}
 	maxConcurrent := maxPRConcurrency(o)
 	// Fair order: the oldest observation runs first, then stable job order, so
@@ -284,7 +358,8 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 		return pool, nil
 	}
 	reserved := func(j PRJob) bool {
-		return slices.ContainsFunc(claims, func(c DispatchClaim) bool { return strings.EqualFold(c.Repo, o.Repo) && c.Job == j.ID })
+		_, ok := claimed[j.ID]
+		return ok
 	}
 	var firstErr error
 	if o.Apply {
@@ -564,7 +639,7 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 	if d.Verification != nil {
 		workers = *workers.withoutReviewer(d.Verification.Reviewer)
 	}
-	if recheck {
+	if recheck || j.Action == "review" {
 		if rec, ok, rerr := ledger.readPRCycle(ctx, o.Repo, j.Number); rerr == nil && ok && rec.Fixer != "" {
 			workers = *workers.withoutReviewer(rec.Fixer)
 		}

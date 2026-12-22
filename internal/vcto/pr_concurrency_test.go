@@ -219,10 +219,24 @@ fi
 	}
 	t.Setenv("PR_FIXTURE_3", liveA)
 
-	// Per-PR serialization: two current jobs for the same PR, only one runs
-	// (which one wins the race is not deterministic).
-	stateSerial := checkpoint("state-s.json", job("review", 3, headA, older), job("incremental", 3, headA, newer))
-	ds, err = dispatch(options(stateSerial, filepath.Join(dir, "led-s.db"), 2, 100*time.Millisecond, false))
+	// With no baseline the delta and explicit full review share one key.
+	full := job("review", 3, headA, older)
+	delta := job("incremental", 3, headA, newer)
+	stateBothRoutes := checkpoint("state-both.json", delta, full)
+	ds, err = dispatch(options(stateBothRoutes, filepath.Join(dir, "led-both.db"), 2, 0, false))
+	if err != nil || len(ds) != 1 || ds[0].Job != full.ID || ds[0].State != "completed" {
+		t.Fatalf("duplicate full review: %+v %v", ds, err)
+	}
+
+	// Exercise serialization with two distinct eligible deltas; a full
+	// review and an uncovered delta now coalesce before reaching the lock.
+	other := job("incremental", 3, headA, older)
+	other.Previous = runGit("rev-parse", headA+"^")
+	other.ID = other.key("demo/api")
+	stateSerial := checkpoint("state-s.json", other, delta)
+	serialOpts := options(stateSerial, filepath.Join(dir, "led-s.db"), 2, 100*time.Millisecond, false)
+	serialOpts.Policy.Routes = []string{"incremental"}
+	ds, err = dispatch(serialOpts)
 	if err != nil || len(ds) != 2 {
 		t.Fatalf("same-PR pass: %+v %v", ds, err)
 	}
@@ -272,14 +286,18 @@ fi
 
 	// Confirmed terminal failures release their claims: an isolated worker
 	// failure is verified, released, and the PR slot frees for new work.
-	stateFail := checkpoint("state-f.json", job("review", 3, headA, older))
+	stateFail := checkpoint("state-f.json", delta)
 	failDB := filepath.Join(dir, "led-f.db")
-	ds, err = dispatch(options(stateFail, failDB, 1, 0, true))
+	failOpts := options(stateFail, failDB, 1, 0, true)
+	failOpts.Policy.Routes = []string{"incremental"}
+	ds, err = dispatch(failOpts)
 	if err != nil || len(ds) != 1 || ds[0].State != "failed" || !strings.Contains(ds[0].Reason, "dispatch claim released") {
 		t.Fatalf("failed worker not released cleanly: %+v %v", ds, err)
 	}
-	ds, err = dispatch(options(checkpoint("state-f2.json", job("incremental", 3, headA, newer)), failDB, 1, 0, false))
-	if err != nil || len(ds) != 1 || ds[0].State != "completed" {
+	// Once full review is allowed, the failed delta has no admission
+	// and the same checkpoint can use the freed slot for recovery.
+	ds, err = dispatch(options(stateFail, failDB, 1, 0, false))
+	if err != nil || len(ds) != 1 || ds[0].Job != full.ID || ds[0].State != "completed" {
 		t.Fatalf("released slot not reusable: %+v %v", ds, err)
 	}
 	// Uncertain claims retain their capacity: a held serial row blocks new
@@ -333,6 +351,12 @@ fi
 	}()
 	if n := <-started; n != "3" {
 		t.Fatalf("expected PR 3 to start, got %s", n)
+	}
+	// A concurrent dispatch of an uncovered delta sees the active full
+	// review's claim, even with room for another worker.
+	ds, err = dispatch(options(checkpoint("active.json", delta), pauseDB, 2, 0, false))
+	if err != nil || len(ds) != 1 || ds[0].Job != full.ID || ds[0].State != "already_reserved" || ds[0].Launch != nil {
+		t.Fatalf("active review duplicated: %+v %v", ds, err)
 	}
 	if l, err := OpenLedger(context.Background(), pauseDB); err != nil {
 		t.Fatal(err)

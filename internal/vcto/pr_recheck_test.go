@@ -18,7 +18,7 @@ import (
 // TestPRDispatchRecheck covers the recheck slice: an incremental push with
 // prior accepted findings becomes an independent re-review that records each
 // prior finding as resolved, unresolved, regressed or unverifiable, with
-// stale-evidence refusal, self-review exclusion, bounded cycles and replay.
+// stale-evidence recovery, self-review exclusion, bounded cycles and replay.
 func TestPRDispatchRecheck(t *testing.T) {
 	fx := newForegroundLaunchFixture(t, "omp", "spark", "omp", "omp", "spark/fixture")
 	dir := t.TempDir()
@@ -92,7 +92,14 @@ fi
 	worker := func(mode string) prProbe {
 		return func(context.Context, string, string) (prWorker, error) {
 			return func(_ context.Context, workspace, goal string, job prsandbox.Job) error {
-				if job.Action != "incremental" {
+				if mode == "full" {
+					if job.Action != "review" || job.Previous != "" || job.Head != head || job.Base != base || !strings.Contains(goal, prGoals["review"]) {
+						return os.ErrInvalid
+					}
+					if _, err := os.Stat(filepath.Join(workspace, prFindingsFileName)); !os.IsNotExist(err) {
+						return os.ErrInvalid
+					}
+				} else if job.Action != "incremental" {
 					t.Fatal("sandbox job must stay incremental", job.Action)
 				}
 				_, fields, ok := strings.Cut(goal, "Required report identity: ")
@@ -100,9 +107,12 @@ fi
 				if !ok || json.Unmarshal([]byte(fields), &id) != nil || id.RunID == "" {
 					t.Fatal("missing report identity", goal)
 				}
-				if mode == "review" {
-					// A plain incremental report: no resolutions key at all.
-					out, err := json.Marshal(reviewReport{id, "no_findings", []reviewFinding{}})
+				if mode == "review" || mode == "full" {
+					r := reviewReport{id, "no_findings", []reviewFinding{}}
+					if mode == "full" {
+						r.Result, r.Findings = "findings", priorReport().Findings[:1]
+					}
+					out, err := json.Marshal(r)
 					if err != nil {
 						return err
 					}
@@ -202,6 +212,7 @@ fi
 
 	// Fixed: every prior finding resolved, nothing new.
 	fixedOpts := newOptions("fixed", "fixed")
+	fixedOpts.Policy.Routes = []string{"incremental", "review"}
 	fixed := dispatch(fixedOpts, true)
 	if fixed.Action != "recheck" || fixed.ReportStatus != "rechecked" || len(fixed.Resolutions) != 2 ||
 		fixed.Resolutions[0].Status != "resolved" || fixed.Resolutions[1].Status != "resolved" ||
@@ -234,23 +245,75 @@ fi
 		}
 	}
 
-	// Stale evidence: the newest accepted findings run is not at the previous
-	// head, so the recheck refuses rather than correlating unverifiable input.
-	stale := newOptions("stale", "fixed")
+	// A skipped push leaves the findings two heads behind. An
+	// incremental-only policy still cannot authorize a full review.
+	stale := newOptions("stale", "full")
 	l, err := OpenLedger(context.Background(), stale.DB)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wrongHead := priorReport()
-	wrongHead.Head = head
+	wrongHead.Head = base
 	wrongHead.RunID = "review-2"
-	reportPath := file("prior-stale.json", string(mustMarshalRecheck(t, wrongHead)))
+	reportPath := file("skipped-head.json", string(mustMarshalRecheck(t, wrongHead)))
 	if err := l.admitReview(context.Background(), wrongHead, reportPath, base, "dev", "independent"); err != nil {
 		t.Fatal(err)
 	}
 	l.Close()
 	if d := dispatch(stale, true); d.State != "needs_input" || !strings.Contains(d.Reason, "stale") {
 		t.Fatalf("stale evidence dispatched: %+v", d)
+	}
+
+	stale.Policy.Routes = []string{"incremental", "review"}
+	full := PRJob{Number: 3, Action: "review", Head: head, ObservedAt: now}
+	full.ID = full.key(stale.Repo)
+	if d := dispatch(stale, false); d.State != "preview" || d.Action != "review" || d.Job != full.ID {
+		t.Fatalf("missing fresh review preview: %+v", d)
+	}
+	t.Setenv("PR_FIXTURE", strings.ReplaceAll(live, head, strings.Repeat("c", 40)))
+	if d := dispatch(stale, true); d.State != "superseded" || d.Launch != nil {
+		t.Fatalf("review launched after head moved: %+v", d)
+	}
+	t.Setenv("PR_FIXTURE", live)
+	pinned := stale
+	pinned.Job = full.ID
+	fresh := dispatch(pinned, true)
+	if fresh.Action != "review" || fresh.Job != full.ID || fresh.ReportStatus != "findings" || fresh.AcceptedReportPath == "" {
+		t.Fatalf("fresh review not accepted: %+v", fresh)
+	}
+	if replay := dispatch(stale, true); replay.State != "already_reserved" || replay.Job != full.ID || replay.Launch != nil {
+		t.Fatalf("stale replay launched again: %+v", replay)
+	}
+
+	// Backfill an open PR without a review job. Don't use dispatch time
+	// to revive a pre-policy observation.
+	bare := newOptions("bare", "full")
+	bare.Policy.Routes = []string{"review"}
+	bare.State = file("bare.json", string(mustMarshalRecheck(t, prCheckpoint{
+		Version: 1, Repo: bare.Repo, LastChange: now, PRs: map[int]prSnapshot{3: snapshot},
+	})))
+	tooOld := bare
+	tooOld.Policy.NotBefore = now.Add(time.Second)
+	if d := dispatch(tooOld, false); d.State != "idle" {
+		t.Fatalf("revived pre-policy checkpoint: %+v", d)
+	}
+	if d := dispatch(bare, true); d.Job != full.ID || d.ReportStatus != "findings" {
+		t.Fatalf("uncovered open PR: %+v", d)
+	}
+	covered := newOptions("covered", "full")
+	covered.State, covered.Policy.Routes = bare.State, bare.Policy.Routes
+	l, err = OpenLedger(t.Context(), covered.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := priorReport()
+	current.Head, current.RunID = head, "already-reviewed"
+	if err := l.admitReview(t.Context(), current, file("current.json", string(mustMarshalRecheck(t, current))), base, "dev", "independent"); err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	if d := dispatch(covered, true); d.Launch != nil || d.State != "idle" {
+		t.Fatalf("accepted current head reviewed twice: %+v", d)
 	}
 
 	// Moved head: the live PR head no longer matches the job.
@@ -275,6 +338,11 @@ fi
 		t.Fatalf("fixer selected as recheck reviewer: %+v", d)
 	}
 
+	excluded.State, excluded.Policy.Routes = bare.State, bare.Policy.Routes
+	if d := dispatch(excluded, false); d.Action != "review" || d.State != "queued" {
+		t.Fatalf("fixer selected for recovery review: %+v", d)
+	}
+
 	// Bounded cycles: at the limit, unresolved findings escalate and pause
 	// further remediation until the operator resets.
 	atLimit := newOptions("limit", "partial")
@@ -285,6 +353,17 @@ fi
 		"draft": {State: "false"}, "review:V": {State: "CHANGES_REQUESTED"}, "decision": {State: "CHANGES_REQUESTED"}}}
 	remediationJob := PRJob{ID: "pr-x", Action: "remediate", Number: 3, Head: head, Sources: src, ObservedAt: now}
 	target := prTarget{activityPR: activityPR{Number: 3}, BaseRefOID: base}
+	target.Author.Login = "dev"
+	stale.Policy.Remediation = &RemediationPolicy{Mode: "auto"}
+	l, err = OpenLedger(t.Context(), stale.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, _, err := l.selectRemediation(t.Context(), stale, remediationJob, target, carrying)
+	l.Close()
+	if err != nil || evidence == nil || evidence.ReviewRun != fresh.Launch.RunID {
+		t.Fatalf("remediation did not bind fresh review: %+v %v", evidence, err)
+	}
 	l, err = OpenLedger(context.Background(), atLimit.DB)
 	if err != nil {
 		t.Fatal(err)
