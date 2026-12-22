@@ -29,6 +29,7 @@ type PRCommentFixPolicy struct {
 	SparkOrigin  string   `json:"spark_origin"`
 	Verify       string   `json:"verify"`
 	Worker       string   `json:"worker"`
+	Commenters   []string `json:"commenters"`
 }
 
 func (p *PRCommentFixPolicy) UnmarshalJSON(data []byte) error {
@@ -37,7 +38,7 @@ func (p *PRCommentFixPolicy) UnmarshalJSON(data []byte) error {
 		"repo": &next.Repo, "authors": &next.Authors, "branches": &next.Branches,
 		"allow_fix": &next.AllowFix, "allow_resolve": &next.AllowResolve,
 		"model": &next.Model, "spark_origin": &next.SparkOrigin,
-		"verify": &next.Verify, "worker": &next.Worker,
+		"verify": &next.Verify, "worker": &next.Worker, "commenters": &next.Commenters,
 	}) {
 		return fmt.Errorf("invalid PR comment fix policy")
 	}
@@ -302,7 +303,7 @@ func FixReviewComment(ctx context.Context, o PRCommentFixOptions) (PRCommentFixR
 	if !enrolled {
 		return PRCommentFixReport{}, fmt.Errorf("PR author is not enrolled for comment fixes")
 	}
-	if !slicesContains(p.Branches, live.HeadRefName) {
+	if !commentBranchAllowed(p.Branches, live.HeadRefName) {
 		return PRCommentFixReport{}, fmt.Errorf("branch %q is not an approved comment-fix branch", live.HeadRefName)
 	}
 	prHead, threads, err := fetchReviewThreadsWith(ctx, o.Repo, o.PR, defaultGHRunner)
@@ -410,7 +411,7 @@ func FixReviewComment(ctx context.Context, o PRCommentFixOptions) (PRCommentFixR
 	pushed, err := PushVerifiedFix(ctx, PRPushOptions{
 		Repo: o.Repo, PR: o.PR, Checkout: root, DB: o.DB, Evidence: verificationPath,
 		Branch: live.HeadRefName, ExpectedHead: prHead, Apply: true,
-		Policy: PRPushPolicy{Repo: o.Repo, Authors: authors, Branches: p.Branches, AllowPush: true},
+		Policy: PRPushPolicy{Repo: o.Repo, Authors: authors, Branches: pushBranches(p.Branches, live.HeadRefName), AllowPush: true},
 	})
 	if err != nil {
 		report.State, report.Error = "push_failed", err.Error()
@@ -437,4 +438,92 @@ func slicesContains(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func commentBranchAllowed(branches []string, branch string) bool {
+	for _, v := range branches {
+		if v == "*" || v == branch {
+			return true
+		}
+	}
+	return false
+}
+
+func pushBranches(branches []string, branch string) []string {
+	for _, v := range branches {
+		if v == "*" {
+			return []string{branch}
+		}
+	}
+	return branches
+}
+
+func commenterAllowed(commenters []string, author string) bool {
+	for _, v := range commenters {
+		if strings.EqualFold(strings.TrimSpace(v), strings.TrimSpace(author)) {
+			return true
+		}
+	}
+	return false
+}
+
+// FixNextReviewComment scans open PRs for the first unresolved review comment
+// authored by an allowed commenter and runs the same policy-gated fix flow.
+func FixNextReviewComment(ctx context.Context, o PRCommentFixOptions) (PRCommentFixReport, error) {
+	p := o.Policy
+	if err := p.validate(); err != nil {
+		return PRCommentFixReport{}, err
+	}
+	if len(p.Commenters) == 0 {
+		return PRCommentFixReport{}, fmt.Errorf("scan requires at least one allowed commenter")
+	}
+	raw, err := defaultGHRunner(ctx, "pr", "list", "-R", "github.com/"+o.Repo, "--state", "open", "--limit", "50",
+		"--json", "number,headRefOid,baseRefName,headRefName,isDraft,state,author")
+	if err != nil {
+		return PRCommentFixReport{}, fmt.Errorf("list open pull requests: %w", err)
+	}
+	var list []struct {
+		Number      int
+		HeadRefOID  string `json:"headRefOid"`
+		BaseRefName string `json:"baseRefName"`
+		HeadRefName string `json:"headRefName"`
+		IsDraft     bool   `json:"isDraft"`
+		State       string `json:"state"`
+		Author      struct{ Login string }
+	}
+	if json.Unmarshal(raw, &list) != nil {
+		return PRCommentFixReport{}, fmt.Errorf("invalid open pull request list")
+	}
+	for _, h := range list {
+		if h.Number < 1 || h.State != "OPEN" || h.IsDraft || !gitHubHead.MatchString(h.HeadRefOID) {
+			continue
+		}
+		authorOK := false
+		for _, a := range p.Authors {
+			if strings.EqualFold(a, h.Author.Login) {
+				authorOK = true
+				break
+			}
+		}
+		if !authorOK || !commentBranchAllowed(p.Branches, h.HeadRefName) {
+			continue
+		}
+		head, threads, err := fetchReviewThreadsWith(ctx, o.Repo, h.Number, defaultGHRunner)
+		if err != nil || head != h.HeadRefOID {
+			continue
+		}
+		for _, t := range threads {
+			if t.IsResolved || t.IsOutdated || !validPushPath(t.Path) || t.Line < 1 {
+				continue
+			}
+			for _, c := range t.Comments {
+				if strings.TrimSpace(c.Body) == "" || !commenterAllowed(p.Commenters, c.Author) {
+					continue
+				}
+				o.PR, o.Comment = h.Number, c.NodeID
+				return FixReviewComment(ctx, o)
+			}
+		}
+	}
+	return PRCommentFixReport{Repo: o.Repo, State: "idle"}, nil
 }
