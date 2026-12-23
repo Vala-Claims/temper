@@ -920,28 +920,30 @@ this feature; install and enable them deliberately.
 
 #### Merge-conflict resolution
 
-For a `conflict` job, the dispatcher launches an independent build-role worker at
-the live PR head in a clean worktree, using the PR author's trusted builder
-mapping. The route fires only on a transition into `mergeStateStatus` `DIRTY`,
-which is a real merge conflict; `BLOCKED` means review or check requirements are
-unmet, not a conflict, and never dispatches this route. The worker is asked to
-resolve the conflict in the isolated worktree so the branch merges cleanly onto
-the base, keeping the intent of both sides, run focused tests for the touched
-code, and write `temper-pr-report.md` with the conflicted files, how each was
-resolved, test commands/results, risks and any unresolved ambiguity. After the
-worker exits, Temper runs the same worktree verification as `remediate`: the
-worktree head is still the pinned PR head, the base operator checkout is
-unchanged, there are no Git conflict entries, at most 100 files changed, at
-least one source change was produced, and the report exists and is non-empty.
-The decision records `changed_files`, `remediation_outcome` and
-`remediation_reason`. The job is superseded once the conflict is resolved
-(mergeability leaves `DIRTY`) or the head moves. No commit, push, PR comment,
-review submission, merge, Linear write or publish handoff is performed; a human
-or a later authorized step applies the resolution, and the resulting push is
-reviewed by the existing `incremental` route. Worktrees and prompts are not
-security sandboxes; only enable this route for trusted PRs and on a restricted
-runner. On runner this route remains preview-only until an operator adds `conflict`
-to the policy.
+For a `conflict` job, the dispatcher launches an independent build-role worker
+using the PR author's trusted builder mapping. The route fires only on a
+transition into `mergeStateStatus` `DIRTY`, which is a real merge conflict;
+`BLOCKED` means review or check requirements are unmet, not a conflict, and
+never dispatches this route. Before the worker runs, the dispatcher merges the
+PR's base into the isolated worktree so the real conflict is materialized as
+conflict markers and an in-progress merge. Without that step the worker inspects
+a clean PR-head tree and can wrongly report "no conflicts" for a DIRTY pull
+request. The worker is asked to resolve the conflict in the isolated worktree so
+the branch merges cleanly onto the base, keeping the intent of both sides, run
+focused tests for the touched code, and write `temper-pr-report.md` with the
+conflicted files, how each was resolved, test commands/results, risks and any
+unresolved ambiguity. After the worker exits, Temper verifies the resolution
+actually happened: it lists the paths git still tracks as unmerged and fails the
+job to `needs_input` if any of them still carries conflict markers, so a false
+"no conflicts" report is never recorded as a silent success against a reserved
+claim. The job is superseded once the conflict is resolved (mergeability leaves
+`DIRTY`) or the head moves. No commit, push, PR comment, review submission,
+merge, Linear write or publish handoff is performed; a human or a later
+authorized step applies the resolution, and the resulting push is reviewed by
+the existing `incremental` route. Worktrees and prompts are not security
+sandboxes; only enable this route for trusted PRs and on a restricted runner. On
+runner this route remains preview-only until an operator adds `conflict` to the
+policy.
 
 #### Bounded concurrent dispatch
 
