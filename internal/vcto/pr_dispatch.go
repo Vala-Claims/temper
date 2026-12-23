@@ -731,11 +731,11 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 	case "conflict":
 		// Materialize the merge conflict in the worktree so the worker resolves
 		// real markers instead of inspecting a clean PR-head tree and wrongly
-		// reporting "no conflicts". The base OID was fetched above and equals
-		// latest.BaseRefOID (the job is superseded otherwise).
-		base := latest.BaseRefOID
+		// reporting "no conflicts". surfaceConflict fetches the live base branch
+		// because the API's baseRefOid can be a stale ancestor (a no-op merge).
+		baseBranch := latest.BaseRefName
 		prepare = func(worktree string) error {
-			return surfaceConflict(ctx, worktree, base)
+			return surfaceConflict(ctx, worktree, baseBranch)
 		}
 	}
 	pr := &prExecution{
