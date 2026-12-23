@@ -8,7 +8,7 @@ This file provides guidance for LLMs and human contributors working on the Tempe
 - For CLI or dashboard work, start with the [user guide](docs/USER_GUIDE.md) and [architecture diagrams](docs/ARCHITECTURE.md#high-level-system). Keep workflow decisions in Go and test the data consumed by Swift.
 - For VCTO changes, read the [rollout guide](docs/VCTO_ROLLOUT.md) and, for headless routing, the [triage sweep guide](docs/TRIAGE_SWEEP.md). Use fixtures or preview commands for verification, not live writes.
 - For a macOS release, follow the [dashboard release guide](docs/DASHBOARD_RELEASE.md). Dashboard and CLI tags are separate.
-- For a CLI release, follow the [release guide](docs/RELEASING.md). The Homebrew tap push needs a fine-grained `TAP_TOKEN`; verify it with `scripts/audit-tap-token.sh` before trusting a release.
+- For a CLI release, follow the [release guide](docs/RELEASING.md). The release workflow needs no credential beyond its own `GITHUB_TOKEN`.
 
 ## Git signing and authorization
 
@@ -107,7 +107,7 @@ See `examples/temper.yaml` for an example.
   2. Check `Version` in `internal/cli/cli.go` against the planned CLI release.
   3. Tag the approved commit with `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
   4. When authorized, `git push origin vX.Y.Z` triggers [the CLI release workflow](.github/workflows/release.yml).
-- Homebrew formula: maintained in `james-see/tap` tap.
+- No Homebrew formula. Users install with `install.sh` or `go install`.
 
 ## LLMs and Agents
 Temper is designed to supervise coding agents. When extending Temper:

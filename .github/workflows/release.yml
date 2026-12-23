@@ -1,19 +1,14 @@
 name: Release
 
 # Tag-based release: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-# Builds platform tarballs, publishes the GitHub release, and bumps the
-# homebrew-tap formula via GoReleaser. Needs the TAP_TOKEN secret
-# (fine-grained PAT with Contents read/write on james-see/homebrew-tap).
+# Builds platform tarballs and publishes the GitHub release. No credential
+# beyond the workflow's own GITHUB_TOKEN is needed or accepted.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: write
-
-env:
-  # The tap repository that receives the Homebrew formula.
-  TEMPER_TAP_REPO: james-see/homebrew-tap
 
 jobs:
   release:
@@ -22,16 +17,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Check the tap token
-        env:
-          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
-        run: |
-          if [ -z "$TAP_TOKEN" ]; then
-            echo "::error::TAP_TOKEN is not set. A fine-grained PAT with Contents" \
-              "read/write on the tap repository is required; see docs/RELEASING.md."
-            exit 1
-          fi
-          scripts/audit-tap-token.sh "${TEMPER_TAP_REPO}" "$TAP_TOKEN"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -43,4 +28,3 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
