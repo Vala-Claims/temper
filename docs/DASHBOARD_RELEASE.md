@@ -9,11 +9,34 @@ prompted interactively so nothing lands in shell history):
 
 | Secret | Source |
 | --- | --- |
-| `APPLE_DEVELOPER_ID_CERT_BASE64` | `base64 < temper-dev-id.p12` — Keychain Access → My Certificates → select `Developer ID Application: James Campbell (529AKJCKRC)` **and** its private key → Export 2 items… |
+| `APPLE_DEVELOPER_ID_CERT_BASE64` | The exported `.p12`, base64 encoded. Keychain Access → My Certificates → select `Developer ID Application: James Campbell (529AKJCKRC)` **and** its private key → Export 2 items… |
 | `APPLE_DEVELOPER_ID_CERT_PASSWORD` | The passphrase you set during that export |
 | `APPLE_ID` | Your Apple Developer account email |
 | `APPLE_ID_APP_PASSWORD` | [appleid.apple.com](https://appleid.apple.com/) → Sign-In Security → App-Specific Passwords → generate one (e.g. `temper-notarytool`) |
 | `APPLE_TEAM_ID` | `529AKJCKRC` |
+
+Four of the five are already set for this repository. `APPLE_ID_APP_PASSWORD`
+is the one that cannot be derived: an app-specific password is generated only
+in the browser and is never readable from GitHub. Generate it, then:
+
+```bash
+gh secret set APPLE_ID_APP_PASSWORD -R Vala-Claims/temper
+```
+
+The workflow fails with a clear message when it is missing, rather than
+failing midway through notarization.
+
+To refresh the certificate after it expires, export the identity again and
+replace both certificate secrets together — the passphrase must match the
+export:
+
+```bash
+security export -k ~/Library/Keychains/login.keychain-db -t identities \
+  -f pkcs12 -o /tmp/temper-dev-id.p12 -P "<new passphrase>"
+base64 -i /tmp/temper-dev-id.p12 | gh secret set APPLE_DEVELOPER_ID_CERT_BASE64 -R Vala-Claims/temper
+gh secret set APPLE_DEVELOPER_ID_CERT_PASSWORD -R Vala-Claims/temper --body "<new passphrase>"
+rm -f /tmp/temper-dev-id.p12
+```
 
 Notes:
 
