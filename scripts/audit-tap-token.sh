@@ -13,7 +13,8 @@ set -euo pipefail
 expected="${1:-}"
 token="${2:-}"
 if [ -z "$token" ]; then
-  read -r -s token
+  # A piped token may not end in a newline, and read reports EOF as failure.
+  read -r -s token || true
 fi
 if [ -z "$token" ]; then
   echo "no token supplied" >&2
