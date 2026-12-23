@@ -703,6 +703,7 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 		goal = prGoalTask(o.Repo, j, latest, s, prRecheckTask)
 	}
 	var prepare func(string) error
+	var conflict *conflictBaseline
 	switch j.Action {
 	case "incremental":
 		if recheck {
@@ -735,7 +736,12 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 		// because the API's baseRefOid can be a stale ancestor (a no-op merge).
 		baseBranch := latest.BaseRefName
 		prepare = func(worktree string) error {
-			return surfaceConflict(ctx, worktree, baseBranch)
+			if err := surfaceConflict(ctx, worktree, baseBranch); err != nil {
+				return err
+			}
+			var captureErr error
+			conflict, captureErr = captureConflict(ctx, worktree)
+			return captureErr
 		}
 	}
 	pr := &prExecution{
@@ -822,23 +828,6 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 			pr.checkInvestigate(ctx, d, j, latest.Author.Login, investigateChecks)
 		}
 	}
-	// A conflict job is only done when the worker actually cleared the markers.
-	// A false "no conflicts" report (clean worktree, DIRTY pull request) must not
-	// be recorded as a silent success: surface it as needs_input so a reserved
-	// claim is never mistaken for a resolved conflict.
-	if err == nil && j.Action == "conflict" && launched.State == run.StateCompleted && launched.Workspace != "" {
-		unresolved, uerr := conflictUnresolvedFiles(ctx, launched.Workspace)
-		switch {
-		case uerr != nil:
-			d.State = "needs_input"
-			d.Reason = "cannot verify conflict resolution: " + uerr.Error()
-		case len(unresolved) > 0:
-			d.State = "needs_input"
-			d.Reason = "conflict markers remain after the worker run: " + strings.Join(unresolved, ", ")
-		default:
-			d.Reason = "conflict resolved in the isolated worktree; no conflict markers remain"
-		}
-	}
 	if err == nil && pr.identity != nil && launched.State == "completed" && launched.Workspace != "" &&
 		d.ReportStatus == "invalid" && d.AcceptedReportPath == "" && ctx.Err() == nil &&
 		(strings.Contains(d.ReportReason, "invalid finding location") || strings.Contains(d.ReportReason, "invalid new finding location")) &&
@@ -884,7 +873,14 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 		}
 	}
 	if (j.Action == "remediate" || j.Action == "conflict") && launched.Workspace != "" && launched.State == "completed" {
-		outcome, changed, reason, verifyErr := verifyRemediationWorktree(ctx, root, launched.Workspace, j.Head, baseBefore)
+		if j.Action == "conflict" && (conflict == nil || err != nil) {
+			d.State, d.RemediationOutcome, d.Reason = "needs_input", "needs_input", "missing successful conflict preparation or launch"
+			return err
+		}
+		outcome, changed, reason, verifyErr := verifyWorkerChanges(ctx, root, launched.Workspace, j.Head, baseBefore, conflict)
+		if j.Action == "conflict" {
+			d.Reason = reason
+		}
 		if verifyErr != nil {
 			if err == nil {
 				return verifyErr

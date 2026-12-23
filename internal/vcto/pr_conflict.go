@@ -74,7 +74,7 @@ func conflictUnresolvedFiles(ctx context.Context, worktree string) ([]string, er
 	seen := make(map[string]bool)
 	var unresolved []string
 	for _, rec := range strings.Split(string(out), "\x00") {
-		tab := strings.Index(rec, "\t")
+		tab := strings.IndexByte(rec, '	')
 		if tab < 0 || tab == len(rec)-1 {
 			continue
 		}
@@ -98,6 +98,10 @@ func fileHasConflictMarkers(path string) bool {
 	if err != nil {
 		return false
 	}
+	return hasConflictMarkers(data)
+}
+
+func hasConflictMarkers(data []byte) bool {
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.HasPrefix(line, conflictMarkerOpen) || strings.HasPrefix(line, conflictMarkerClose) {
 			return true

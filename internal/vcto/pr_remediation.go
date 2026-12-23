@@ -39,6 +39,10 @@ func worktreeStatus(ctx context.Context, dir string) (string, error) {
 // isolated worktree, left a report, and did not move the pinned head or touch
 // the operator checkout. It never commits, pushes or edits anything.
 func verifyRemediationWorktree(ctx context.Context, baseRoot, worktree, head, baseBefore string) (outcome string, changed []string, reason string, err error) {
+	return verifyWorkerChanges(ctx, baseRoot, worktree, head, baseBefore, nil)
+}
+
+func verifyWorkerChanges(ctx context.Context, baseRoot, worktree, head, baseBefore string, conflict *conflictBaseline) (outcome string, changed []string, reason string, err error) {
 	baseAfter, err := worktreeStatus(ctx, baseRoot)
 	if err != nil {
 		return "", nil, "", err
@@ -55,7 +59,14 @@ func verifyRemediationWorktree(ctx context.Context, baseRoot, worktree, head, ba
 	}
 	// Use NUL framing: quoting or trimming names could disguise another path.
 	// Keep the stock untracked behavior so harness artifacts are not worker edits.
-	status, err := exec.CommandContext(ctx, "git", "-C", worktree, "status", "--porcelain=v1", "-z", "--no-renames").Output()
+	args := []string{"-C", worktree, "status", "--porcelain=v1", "-z", "--no-renames"}
+	if conflict != nil {
+		if reason := conflict.check(ctx, worktree); reason != "" {
+			return "needs_input", nil, reason, nil
+		}
+		args = append(args, "--untracked-files=all")
+	}
+	status, err := exec.CommandContext(ctx, "git", args...).Output()
 	if err != nil {
 		return "", nil, "", fmt.Errorf("git status failed: %w", err)
 	}
@@ -64,7 +75,13 @@ func verifyRemediationWorktree(ctx context.Context, baseRoot, worktree, head, ba
 			continue
 		}
 		code := line[:2]
-		if strings.Contains(code, "U") || code == "AA" || code == "DD" {
+		if conflict != nil {
+			// The index still matches the merge. Only working-tree edits and
+			// original conflict paths count against the worker's file limit.
+			if code[1] == ' ' && !conflict.paths[line[3:]] {
+				continue
+			}
+		} else if strings.Contains(code, "U") || code == "AA" || code == "DD" {
 			return "failed", changed, "merge conflict in worktree", nil
 		}
 		path := line[3:]
@@ -82,6 +99,11 @@ func verifyRemediationWorktree(ctx context.Context, baseRoot, worktree, head, ba
 	info, statErr := os.Lstat(filepath.Join(worktree, prRemediationReport))
 	if statErr != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return "needs_input", changed, "remediation report missing or empty", nil
+	}
+	if conflict != nil {
+		if err := conflict.stage(ctx, worktree); err != nil {
+			return "needs_input", changed, err.Error(), nil
+		}
 	}
 	return "completed", changed, "", nil
 }
