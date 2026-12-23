@@ -21,6 +21,8 @@ Goal → Plan → Action → Observation → Progress evaluator
 
 Use the [user guide](docs/USER_GUIDE.md) to try an offline dashboard snapshot, supervise a coding run, or preview Linear triage on a headless host. The [architecture diagrams](docs/ARCHITECTURE.md#high-level-system) show what runs locally and which commands can change upstream data.
 
+Publishing a release is covered separately in [the release guide](docs/RELEASING.md).
+
 ## Install
 
 With [Go 1.25 or newer](https://go.dev/dl/) installed, run:
