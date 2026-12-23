@@ -99,6 +99,13 @@ jobs:
           APPLE_ID_APP_PASSWORD: ${{ secrets.APPLE_ID_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [ -z "$APPLE_ID_APP_PASSWORD" ]; then
+            echo "::error::APPLE_ID_APP_PASSWORD is not set. Generate an app-specific" \
+              "password at https://appleid.apple.com (Sign-In and Security ->" \
+              "App-Specific Passwords) and store it with" \
+              "gh secret set APPLE_ID_APP_PASSWORD -R $GITHUB_REPOSITORY."
+            exit 1
+          fi
           APP_PATH="build/Temper.app"
           ditto -c -k --keepParent "$APP_PATH" build/app.zip
 
