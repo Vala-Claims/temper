@@ -2,9 +2,11 @@
 #
 # Tag a release with `git tag vX.Y.Z && git push origin vX.Y.Z`.
 # Pushing the tag fires release.yml, which builds the four platform
-# tarballs, creates the GitHub release, and bumps the homebrew-tap
-# formula. Requires a TAP_TOKEN repository secret: a fine-grained PAT
-# with Contents read/write on james-see/homebrew-tap.
+# tarballs and creates the GitHub release.
+#
+# There is no Homebrew formula. Temper installs with install.sh or
+# `go install`, so the release needs no credential beyond the
+# workflow's own GITHUB_TOKEN.
 version: 2
 
 project_name: temper
@@ -31,18 +33,3 @@ checksum:
 
 release:
   draft: false
-
-brews:
-  - name: temper
-    skip_upload: false
-    repository:
-      owner: james-see
-      name: homebrew-tap
-      branch: main
-      token: "{{ .Env.TAP_TOKEN }}"
-    directory: Formula
-    homepage: https://temper.baby
-    description: Adaptive control plane for coding agents
-    license: PolyForm-Noncommercial-1.0.0
-    test: |
-      system "#{bin}/temper", "version"
