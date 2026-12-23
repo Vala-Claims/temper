@@ -8,11 +8,16 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@astrojs/svelte": "^7.2.2",
-    "astro": "^5.16.6",
-    "svelte": "^5.45.6"
+    "@astrojs/svelte": "^9.1.7",
+    "astro": "^7.5.3",
+    "svelte": "^5.63.0"
   },
   "devDependencies": {
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "css-select": "^7.0.0",
+    "css-what": "^8.1.0",
+    "domutils": "^4.1.2"
   }
 }
