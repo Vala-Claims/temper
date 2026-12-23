@@ -30,11 +30,16 @@ the operator owns is a credential that can be used to exfiltrate every
 private repository that owner has.
 
 Create one at <https://github.com/settings/personal-access-tokens/new>, then
-store it:
+rotate it in one step:
 
 ```bash
-gh secret set TAP_TOKEN -R Vala-Claims/temper
+scripts/rotate-tap-token.sh
 ```
+
+The script audits the token, refuses to store one that is not scoped to the
+tap, stores it as the repository secret, and dispatches the audit workflow to
+confirm the change landed. The token is read from a hidden prompt and is
+never written to disk or printed.
 
 Audit what you are about to store. The script reports the token class, its
 scopes, how many repositories it can read, and whether it can push to the
@@ -52,8 +57,11 @@ a large repository count, and the verdict is `too-broad`.
 ### Rotation
 
 1. Create the new fine-grained token as above.
-2. Audit it: `scripts/audit-tap-token.sh james-see/homebrew-tap "<token>"`.
-3. Store it: `gh secret set TAP_TOKEN -R Vala-Claims/temper`.
+2. Run `scripts/rotate-tap-token.sh`. It audits the token, refuses a token
+   that is not scoped to the tap, stores it, and dispatches the audit
+   workflow.
+3. Check the audit workflow summary. A correctly scoped token reads one
+   repository, has no OAuth scopes, and reports `verdict: scoped`.
 4. Tag a release and confirm the formula moved:
    `gh api repos/<owner>/<tap>/commits?path=Formula/temper.rb`.
 5. Revoke the old token in the token settings page.
