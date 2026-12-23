@@ -932,11 +932,12 @@ request. The worker is asked to resolve the conflict in the isolated worktree so
 the branch merges cleanly onto the base, keeping the intent of both sides, run
 focused tests for the touched code, and write `temper-pr-report.md` with the
 conflicted files, how each was resolved, test commands/results, risks and any
-unresolved ambiguity. After the worker exits, Temper verifies the resolution
-actually happened: it lists the paths git still tracks as unmerged and fails the
-job to `needs_input` if any of them still carries conflict markers, so a false
-"no conflicts" report is never recorded as a silent success against a reserved
-claim. The job is superseded once the conflict is resolved (mergeability leaves
+unresolved ambiguity. Temper snapshots the merge index before the worker starts. Only
+worker edits and original conflict paths count toward the 100-file limit, not
+cleanly merged base changes. Temper requires an unchanged index, a report and
+marker-free regular text files for every original text conflict. Unsupported
+conflicts and unresolved markers require input. After verification Temper stages
+only those conflict paths and checks for remaining unmerged entries. The job is superseded once the conflict is resolved (mergeability leaves
 `DIRTY`) or the head moves. No commit, push, PR comment, review submission,
 merge, Linear write or publish handoff is performed; a human or a later
 authorized step applies the resolution, and the resulting push is reviewed by

@@ -17,19 +17,30 @@ const (
 	conflictMarkerClose = ">>>>>>>"
 )
 
-// surfaceConflict merges base into the isolated worktree so a real merge
-// conflict is materialized as conflict markers and MERGE_HEAD before the worker
-// runs. Surfacing a conflict is the goal, not a failure: it returns nil when the
-// merge is clean or when conflicts are left for the worker to resolve. It
-// returns an error only when the merge cannot be attempted at all (for example
-// the base object is unavailable), which would otherwise let a worker inspect a
-// clean tree and wrongly report "no conflicts" for a DIRTY pull request.
-func surfaceConflict(ctx context.Context, worktree, base string) error {
-	if !gitHubHead.MatchString(base) {
-		return fmt.Errorf("conflict surface requires a canonical base OID, got %q", base)
+// surfaceConflict merges the live base branch into the isolated worktree so a
+// real merge conflict is materialized as conflict markers and MERGE_HEAD before
+// the worker runs. The base branch is fetched first because the API's
+// baseRefOid can lag far behind the base branch (observed 41 commits stale on a
+// real PR), and merging a stale ancestor is a no-op that surfaces nothing.
+// Surfacing a conflict is the goal, not a failure: it returns nil when the merge
+// is clean or when conflicts are left for the worker to resolve. It returns an
+// error only when the base cannot be fetched or merged at all, which would
+// otherwise let a worker inspect a clean PR-head tree and wrongly report "no
+// conflicts" for a DIRTY pull request.
+func surfaceConflict(ctx context.Context, worktree, baseBranch string) error {
+	if strings.TrimSpace(baseBranch) == "" {
+		return fmt.Errorf("conflict surface requires a base branch")
 	}
-	if out, err := exec.CommandContext(ctx, "git", "-C", worktree, "cat-file", "-e", base+"^{commit}").CombinedOutput(); err != nil {
-		return fmt.Errorf("base %s is unavailable in the checkout: %v: %s", base, err, strings.TrimSpace(string(out)))
+	if out, err := exec.CommandContext(ctx, "git", "-C", worktree, "fetch", "--no-tags", "origin", baseBranch).CombinedOutput(); err != nil {
+		return fmt.Errorf("cannot fetch base branch %q: %v: %s", baseBranch, err, strings.TrimSpace(string(out)))
+	}
+	tipOut, err := exec.CommandContext(ctx, "git", "-C", worktree, "rev-parse", "FETCH_HEAD^{commit}").Output()
+	if err != nil {
+		return fmt.Errorf("cannot resolve fetched base %q: %w", baseBranch, err)
+	}
+	base := strings.TrimSpace(string(tipOut))
+	if !gitHubHead.MatchString(base) {
+		return fmt.Errorf("fetched base %q is not a canonical OID", base)
 	}
 	// --no-commit stages the merge without committing; --no-ff keeps the merge
 	// explicit. A conflict leaves markers plus MERGE_HEAD and a non-zero exit,
@@ -63,7 +74,7 @@ func conflictUnresolvedFiles(ctx context.Context, worktree string) ([]string, er
 	seen := make(map[string]bool)
 	var unresolved []string
 	for _, rec := range strings.Split(string(out), "\x00") {
-		tab := strings.Index(rec, "\t")
+		tab := strings.IndexByte(rec, '	')
 		if tab < 0 || tab == len(rec)-1 {
 			continue
 		}
@@ -87,6 +98,10 @@ func fileHasConflictMarkers(path string) bool {
 	if err != nil {
 		return false
 	}
+	return hasConflictMarkers(data)
+}
+
+func hasConflictMarkers(data []byte) bool {
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.HasPrefix(line, conflictMarkerOpen) || strings.HasPrefix(line, conflictMarkerClose) {
 			return true

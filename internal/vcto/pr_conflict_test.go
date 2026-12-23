@@ -10,19 +10,25 @@ import (
 	"testing"
 )
 
-// conflictFixture builds a repository whose feature branch and main branch both
-// modify the same line, so merging main into a worktree at the feature head
-// produces a real conflict. It returns the detached worktree path and the main
-// head OID.
-func conflictFixture(t *testing.T) (worktree, mainHead string) {
+// conflictFixture builds a repository with a bare origin remote whose feature
+// branch and main branch both modify the same line, so merging the live main
+// into a worktree at the feature head produces a real conflict. surfaceConflict
+// fetches origin/main, so the fixture must push main to the remote. It returns
+// the detached worktree path.
+func conflictFixture(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("relies on POSIX shell semantics for git fixture")
 	}
-	repo := t.TempDir()
-	git := func(args ...string) string {
+	tmp := t.TempDir()
+	remote := filepath.Join(tmp, "remote.git")
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir string, args ...string) string {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", repo,
+		cmd := exec.Command("git", append([]string{"-C", dir,
 			"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -36,35 +42,38 @@ func conflictFixture(t *testing.T) (worktree, mainHead string) {
 			t.Fatal(err)
 		}
 	}
-	git("init", "-b", "main")
-	// A repo-local identity so every git command in this repository — including
-	// the worktree merge surfaceConflict runs, which carries no -c flags — has a
-	// committer identity even on a runner with no global git config.
-	git("config", "user.name", "Fixture")
-	git("config", "user.email", "fixture@example.test")
+	// A bare origin so surfaceConflict's `git fetch origin main` has a live tip
+	// to fetch. A repo-local identity covers the worktree merge, which carries
+	// no -c flags, even on a runner with no global git config.
+	git(tmp, "init", "--bare", remote)
+	git(repo, "init", "-b", "main")
+	git(repo, "config", "user.name", "Fixture")
+	git(repo, "config", "user.email", "fixture@example.test")
+	git(repo, "remote", "add", "origin", remote)
 	write("file.txt", "line1 original\n")
-	git("add", "file.txt")
-	git("commit", "-m", "base")
-	git("checkout", "-b", "feature")
+	git(repo, "add", "file.txt")
+	git(repo, "commit", "-m", "base")
+	git(repo, "checkout", "-b", "feature")
 	write("file.txt", "line1 feature\n")
-	git("add", "file.txt")
-	git("commit", "-m", "feature")
-	feature := git("rev-parse", "HEAD")
-	git("checkout", "main")
+	git(repo, "add", "file.txt")
+	git(repo, "commit", "-m", "feature")
+	feature := git(repo, "rev-parse", "HEAD")
+	git(repo, "checkout", "main")
 	write("file.txt", "line1 main\n")
-	git("add", "file.txt")
-	git("commit", "-m", "main change")
-	mainHead = git("rev-parse", "HEAD")
+	git(repo, "add", "file.txt")
+	git(repo, "commit", "-m", "main change")
+	git(repo, "push", "-u", "origin", "main")
+	git(repo, "push", "origin", "feature")
 
-	worktree = filepath.Join(t.TempDir(), "wt")
-	git("worktree", "add", "--detach", worktree, feature)
-	return worktree, mainHead
+	worktree := filepath.Join(tmp, "wt")
+	git(repo, "worktree", "add", "--detach", worktree, feature)
+	return worktree
 }
 
 func TestSurfaceConflictSurfacesRealConflict(t *testing.T) {
-	worktree, mainHead := conflictFixture(t)
+	worktree := conflictFixture(t)
 	ctx := context.Background()
-	if err := surfaceConflict(ctx, worktree, mainHead); err != nil {
+	if err := surfaceConflict(ctx, worktree, "main"); err != nil {
 		t.Fatalf("surfaceConflict: %v", err)
 	}
 	if !conflictMergeInProgress(ctx, worktree) {
@@ -90,10 +99,15 @@ func TestSurfaceConflictCleanMergeIsNotAnError(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("relies on POSIX shell semantics for git fixture")
 	}
-	repo := t.TempDir()
-	git := func(args ...string) string {
+	tmp := t.TempDir()
+	remote := filepath.Join(tmp, "remote.git")
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir string, args ...string) string {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", repo,
+		cmd := exec.Command("git", append([]string{"-C", dir,
 			"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -107,28 +121,31 @@ func TestSurfaceConflictCleanMergeIsNotAnError(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	git("init", "-b", "main")
-	git("config", "user.name", "Fixture")
-	git("config", "user.email", "fixture@example.test")
+	git(tmp, "init", "--bare", remote)
+	git(repo, "init", "-b", "main")
+	git(repo, "config", "user.name", "Fixture")
+	git(repo, "config", "user.email", "fixture@example.test")
+	git(repo, "remote", "add", "origin", remote)
 	write("a.txt", "a\n")
-	git("add", "a.txt")
-	git("commit", "-m", "base")
-	git("checkout", "-b", "feature")
+	git(repo, "add", "a.txt")
+	git(repo, "commit", "-m", "base")
+	git(repo, "checkout", "-b", "feature")
 	write("b.txt", "b\n")
-	git("add", "b.txt")
-	git("commit", "-m", "feature adds b")
-	feature := git("rev-parse", "HEAD")
-	git("checkout", "main")
+	git(repo, "add", "b.txt")
+	git(repo, "commit", "-m", "feature adds b")
+	feature := git(repo, "rev-parse", "HEAD")
+	git(repo, "checkout", "main")
 	write("a.txt", "a changed\n")
-	git("add", "a.txt")
-	git("commit", "-m", "main changes a")
-	mainHead := git("rev-parse", "HEAD")
+	git(repo, "add", "a.txt")
+	git(repo, "commit", "-m", "main changes a")
+	git(repo, "push", "-u", "origin", "main")
+	git(repo, "push", "origin", "feature")
 
-	worktree := filepath.Join(t.TempDir(), "wt")
-	git("worktree", "add", "--detach", worktree, feature)
+	worktree := filepath.Join(tmp, "wt")
+	git(repo, "worktree", "add", "--detach", worktree, feature)
 
 	ctx := context.Background()
-	if err := surfaceConflict(ctx, worktree, mainHead); err != nil {
+	if err := surfaceConflict(ctx, worktree, "main"); err != nil {
 		t.Fatalf("surfaceConflict on a clean merge must not error: %v", err)
 	}
 	unresolved, err := conflictUnresolvedFiles(ctx, worktree)
@@ -141,9 +158,9 @@ func TestSurfaceConflictCleanMergeIsNotAnError(t *testing.T) {
 }
 
 func TestConflictUnresolvedFilesAfterWorkerResolves(t *testing.T) {
-	worktree, mainHead := conflictFixture(t)
+	worktree := conflictFixture(t)
 	ctx := context.Background()
-	if err := surfaceConflict(ctx, worktree, mainHead); err != nil {
+	if err := surfaceConflict(ctx, worktree, "main"); err != nil {
 		t.Fatal(err)
 	}
 	// The worker resolves the conflict by editing the file, removing the
@@ -161,14 +178,14 @@ func TestConflictUnresolvedFilesAfterWorkerResolves(t *testing.T) {
 	}
 }
 
-func TestSurfaceConflictRejectsBadBase(t *testing.T) {
-	worktree, _ := conflictFixture(t)
+func TestSurfaceConflictRejectsUnfetchableBase(t *testing.T) {
+	worktree := conflictFixture(t)
 	ctx := context.Background()
-	if err := surfaceConflict(ctx, worktree, "not-an-oid"); err == nil {
-		t.Fatal("expected an error for a non-canonical base OID")
+	if err := surfaceConflict(ctx, worktree, ""); err == nil {
+		t.Fatal("expected an error for an empty base branch")
 	}
-	if err := surfaceConflict(ctx, worktree, "0000000000000000000000000000000000000000"); err == nil {
-		t.Fatal("expected an error for an unavailable base OID")
+	if err := surfaceConflict(ctx, worktree, "no-such-branch"); err == nil {
+		t.Fatal("expected an error for a base branch that cannot be fetched")
 	}
 }
 
