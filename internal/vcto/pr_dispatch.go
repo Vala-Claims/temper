@@ -728,6 +728,15 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 		prepare = func(worktree string) error {
 			return writePRChecks(worktree, o.Repo, j.Number, j.Head, checks)
 		}
+	case "conflict":
+		// Materialize the merge conflict in the worktree so the worker resolves
+		// real markers instead of inspecting a clean PR-head tree and wrongly
+		// reporting "no conflicts". The base OID was fetched above and equals
+		// latest.BaseRefOID (the job is superseded otherwise).
+		base := latest.BaseRefOID
+		prepare = func(worktree string) error {
+			return surfaceConflict(ctx, worktree, base)
+		}
 	}
 	pr := &prExecution{
 		job:    prsandbox.Job{Action: j.Action, Head: j.Head, Previous: j.Previous, Base: latest.BaseRefOID},
@@ -811,6 +820,23 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 			pr.checkClassify(ctx, d, j, latest.Author.Login, classifyComments)
 		case "investigate":
 			pr.checkInvestigate(ctx, d, j, latest.Author.Login, investigateChecks)
+		}
+	}
+	// A conflict job is only done when the worker actually cleared the markers.
+	// A false "no conflicts" report (clean worktree, DIRTY pull request) must not
+	// be recorded as a silent success: surface it as needs_input so a reserved
+	// claim is never mistaken for a resolved conflict.
+	if err == nil && j.Action == "conflict" && launched.State == run.StateCompleted && launched.Workspace != "" {
+		unresolved, uerr := conflictUnresolvedFiles(ctx, launched.Workspace)
+		switch {
+		case uerr != nil:
+			d.State = "needs_input"
+			d.Reason = "cannot verify conflict resolution: " + uerr.Error()
+		case len(unresolved) > 0:
+			d.State = "needs_input"
+			d.Reason = "conflict markers remain after the worker run: " + strings.Join(unresolved, ", ")
+		default:
+			d.Reason = "conflict resolved in the isolated worktree; no conflict markers remain"
 		}
 	}
 	if err == nil && pr.identity != nil && launched.State == "completed" && launched.Workspace != "" &&
