@@ -37,6 +37,11 @@ func conflictFixture(t *testing.T) (worktree, mainHead string) {
 		}
 	}
 	git("init", "-b", "main")
+	// A repo-local identity so every git command in this repository — including
+	// the worktree merge surfaceConflict runs, which carries no -c flags — has a
+	// committer identity even on a runner with no global git config.
+	git("config", "user.name", "Fixture")
+	git("config", "user.email", "fixture@example.test")
 	write("file.txt", "line1 original\n")
 	git("add", "file.txt")
 	git("commit", "-m", "base")
@@ -103,6 +108,8 @@ func TestSurfaceConflictCleanMergeIsNotAnError(t *testing.T) {
 		}
 	}
 	git("init", "-b", "main")
+	git("config", "user.name", "Fixture")
+	git("config", "user.email", "fixture@example.test")
 	write("a.txt", "a\n")
 	git("add", "a.txt")
 	git("commit", "-m", "base")
