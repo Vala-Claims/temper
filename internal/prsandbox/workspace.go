@@ -20,6 +20,10 @@ const (
 )
 
 var unsafeFile = errors.New("unsafe PR sandbox file")
+
+// An edit job that changed nothing did not do its work, even when the worker
+// exits cleanly, as it does when it reaches its time limit.
+var errNoChanges = errors.New("worker changed no files")
 var reports = []string{"temper-pr-report.md", "temper-pr-report.json"}
 
 // Job identifies the revisions and write scope fixed by the controller.
@@ -258,6 +262,9 @@ func collect(workspace, source, output string, before map[string]digest, edit bo
 		if err := root.Remove(rel); err != nil {
 			return err
 		}
+	}
+	if len(changes) == 0 && len(before) == 0 {
+		return errNoChanges
 	}
 	return nil
 }
