@@ -10,9 +10,46 @@ This file provides guidance for LLMs and human contributors working on the Tempe
 - For a macOS release, follow the [dashboard release guide](docs/DASHBOARD_RELEASE.md). Dashboard and CLI tags are separate.
 - For a CLI release, follow the [release guide](docs/RELEASING.md). The release workflow needs no credential beyond its own `GITHUB_TOKEN`.
 
+## Current state of PR automation
+
+Read this before touching `temper vcto pr-*`. Update it in the same PR as any change to what it describes. Host names, account details and quotas do not belong here (this repository is public); keep them in private operations notes.
+
+**What runs today**
+
+| Stage | Behavior | Limits |
+| --- | --- | --- |
+| Watch | `vcto watch-prs` records PR changes as jobs | |
+| Review, classify, investigate | Sandboxed worker writes a report | OMP on a `spark/` model only |
+| `remediate`, `conflict` | Sandboxed worker edits a local worktree | No shell, no tests, **never commits or pushes**. A run that changes nothing fails |
+| Comment fix | `vcto pr-comment-fix` can push a verified fix and resolve the thread | Only for allowlisted comment authors |
+| Merge | `vcto pr-merge` merges PRs that pass the gates | Waits while a base-branch deploy runs |
+
+A failed sandbox run leaves its output in `.temper/pr-logs/<run-id>.log`.
+
+**Known gaps**
+
+- A change request is not cleared automatically: the fix stays in a worktree.
+- The PR path hardcodes OMP and Spark (`internal/vcto/pr_isolation.go`), ignoring the configured agents.
+- One shared worker slot means reviews can queue for hours, and fixes wait for reviews.
+
+**Decided direction (not built yet): trusted mode**
+
+- For authors the operator lists, run any configured coding agent in a normal worktree with a shell and tests.
+- Pick a worker by remaining quota. A self-hosted model is the last resort, used when the others are exhausted or unavailable.
+- Push passing fixes to the PR branch without force-pushing, never to a protected branch. A PR with an agent-pushed commit waits for a person to merge it.
+- Other authors stay sandboxed.
+- Nothing host-specific is hardcoded: agents, commands, models, order and trusted authors all come from configuration.
+
+**Where configuration lives**
+
+- `temper.yaml`: `agents:` (including `type: exec` for any CLI) and `providers:`. See `examples/temper.yaml`.
+- `workers.json`: which workers exist, their roles, capacity and quota key.
+- PR review and merge policy files: routes, trusted authors, models and concurrency. See [the triage sweep guide](docs/TRIAGE_SWEEP.md).
+
 ## Git signing and authorization
 
 - Editing files does not authorize committing, pushing, opening a PR, tagging or merging. Stay within the requested workflow. `/cpr` authorizes a commit, push and PR, **not a merge**. Merge only with explicit authorization and required checks and reviews satisfied.
+- The maintainer has a standing instruction for agents working on their behalf: for Temper code changes, open a PR, merge it once CI passes on that head, then update the maintainer's runner. It does not cover releases, tags or other repositories, and does not apply to other contributors' sessions.
 - Use the contributor’s existing Git identity and signing settings for commits and tags. Signing is optional; no GPG key is needed. If configured signing fails, report the error rather than disabling it or changing Git configuration.
 
 ## Project Overview
