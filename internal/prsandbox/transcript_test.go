@@ -23,14 +23,14 @@ func TestTranscript(t *testing.T) {
 	logs := filepath.Join(root, "pr-logs")
 	for i := range maxTranscripts + 2 {
 		name := fmt.Sprintf("run-%02d", i)
-		saveTranscript(filepath.Join(root, "worktrees", name), 15*time.Minute, errors.New("exit status 1"), output.bytes())
+		saveTranscript(filepath.Join(root, "worktrees", name), workerMaxTime, 15*time.Minute, errors.New("exit status 1"), output.bytes())
 		// Distinct, ordered mtimes independent of filesystem resolution.
 		at := time.Now().Add(time.Duration(i-20) * time.Minute)
 		if err := os.Chtimes(filepath.Join(logs, name+".log"), at, at); err != nil {
 			t.Fatal(err)
 		}
 	}
-	saveTranscript(filepath.Join(root, "worktrees", "newest"), time.Second, nil, nil)
+	saveTranscript(filepath.Join(root, "worktrees", "newest"), "1s", time.Second, nil, nil)
 	files, err := os.ReadDir(logs)
 	if err != nil || len(files) != maxTranscripts {
 		t.Fatalf("kept %d logs: %v", len(files), err)
@@ -48,7 +48,7 @@ func TestTranscript(t *testing.T) {
 	}
 
 	other := t.TempDir()
-	saveTranscript(filepath.Join(other, "elsewhere", "run"), time.Second, nil, nil)
+	saveTranscript(filepath.Join(other, "elsewhere", "run"), "1s", time.Second, nil, nil)
 	if files, _ := os.ReadDir(other); len(files) != 0 {
 		t.Fatal("wrote outside a worktrees layout")
 	}

@@ -928,6 +928,74 @@ The example unit files (`deploy/systemd/temper-alerts.service` and
 `.timer`) run the check every five minutes. They are not enabled by shipping
 this feature; install and enable them deliberately.
 
+#### Trusted fixes for change requests
+
+`temper vcto pr-fix` acts on open PRs whose review decision is changes
+requested. It is for authors you trust: the agent runs on the host with a shell
+and your user's access. **It is not a sandbox.** The GitHub token is withheld
+and Git pushes are redirected to guard against accidents, but that does not
+contain a hostile agent or repository.
+
+For each run it gives the listed reviewers' change requests and unresolved
+comments to the first agent in the list, in a fresh worktree. The `verify`
+script must pass before the change and after it. A passing change is committed
+and pushed to the PR branch with a plain push, never to the default, base or a
+protected branch. An agent that fails, times out, changes nothing, touches
+`.github/` or `.env*`, or breaks `verify` is followed by the next one, so an
+agent that is out of credits falls through to another; two agents finding
+nothing to change ends the run. List a self-hosted model
+last to make it the last resort.
+
+The commit carries a `Temper-Agent-Fix:` trailer, and `pr-merge` will not merge
+a PR that has one: **a person merges it**. Other automation that merges PRs is
+not bound by this. CI and any preview deploy run on the pushed branch as they
+would for any commit.
+
+Define each agent in `temper.yaml` with its own non-interactive flags:
+
+```yaml
+agents:
+  muse-fix:
+    type: exec
+    command: muse
+    args: [exec, --yolo, "{prompt}"]
+  claude-fix:
+    type: exec
+    command: claude
+    args: [-p, --dangerously-skip-permissions, "{prompt}"]
+```
+
+Then write an operator-owned policy (mode `0600`, outside the checkout):
+
+```json
+{
+  "repo": "example/project",
+  "authors": ["trusted-login"],
+  "reviewers": ["trusted-reviewer"],
+  "agents": ["muse-fix", "claude-fix"],
+  "verify": "go build ./... && go test ./...",
+  "protected_branches": ["main"],
+  "max_fixes": 3,
+  "agent_timeout": "30m",
+  "verify_timeout": "20m",
+  "retry_after": "6h",
+  "after_push_comment": "",
+  "allow_push": true
+}
+```
+
+Preview lists every change-requested PR and why it is or is not eligible:
+
+```bash
+temper vcto pr-fix --checkout ~/project --policy ~/.config/temper/vcto/pr-fix.json
+```
+
+`--apply` fixes at most one PR. A head is attempted once; after a failure it is
+retried once `retry_after` has passed. After `max_fixes` agent commits the PR is
+left for a person. Each agent's output is kept in `.temper/pr-logs/`. The units
+`deploy/systemd/temper-pr-fix.{service,timer}` run it every five minutes; edit
+their repository and checkout, then enable the timer. Disable the timer to stop.
+
 #### Merge-conflict resolution
 
 For a `conflict` job, the dispatcher launches an independent build-role worker

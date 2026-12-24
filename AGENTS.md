@@ -22,23 +22,23 @@ Read this before touching `temper vcto pr-*`. Update it in the same PR as any ch
 | Review, classify, investigate | Sandboxed worker writes a report | OMP on a `spark/` model only |
 | `remediate`, `conflict` | Sandboxed worker edits a local worktree | No shell, no tests, **never commits or pushes**. A run that changes nothing fails |
 | Comment fix | `vcto pr-comment-fix` can push a verified fix and resolve the thread | Only for allowlisted comment authors |
-| Merge | `vcto pr-merge` merges PRs that pass the gates | Waits while a base-branch deploy runs |
+| Trusted fix | `vcto pr-fix` runs a configured agent on a change request, checks it and pushes it | Trusted authors only; **not sandboxed** |
+| Merge | `vcto pr-merge` merges PRs that pass the gates | Waits while a base-branch deploy runs; never merges a PR with an agent-fix commit |
 
-A failed sandbox run leaves its output in `.temper/pr-logs/<run-id>.log`.
+A failed sandbox run, and every trusted-fix run, leaves its output in `.temper/pr-logs/`.
+
+**Trusted fix rules (do not weaken without the maintainer's say)**
+
+- Agents are `type: exec` entries in `temper.yaml`; order, authors, reviewers, checks and protected branches come from the policy. Nothing host-specific is hardcoded.
+- List order is preference. A failing agent (including one out of credits) falls through, so a self-hosted model goes last.
+- Push to the PR branch only, never force, never a default, base or protected branch.
+- A PR with a `Temper-Agent-Fix:` commit is merged by a person.
 
 **Known gaps**
 
-- A change request is not cleared automatically: the fix stays in a worktree.
-- The PR path hardcodes OMP and Spark (`internal/vcto/pr_isolation.go`), ignoring the configured agents.
-- One shared worker slot means reviews can queue for hours, and fixes wait for reviews.
-
-**Decided direction (not built yet): trusted mode**
-
-- For authors the operator lists, run any configured coding agent in a normal worktree with a shell and tests.
-- Pick a worker by remaining quota. A self-hosted model is the last resort, used when the others are exhausted or unavailable.
-- Push passing fixes to the PR branch without force-pushing, never to a protected branch. A PR with an agent-pushed commit waits for a person to merge it.
-- Other authors stay sandboxed.
-- Nothing host-specific is hardcoded: agents, commands, models, order and trusted authors all come from configuration.
+- The sandboxed `remediate` and `conflict` routes still use OMP and Spark only and never push. `pr-fix` does not handle merge conflicts.
+- The sandboxed queue has one shared slot, so reviews can queue for hours.
+- Trusted fix does not read remaining quota; it finds out by running the agent.
 
 **Where configuration lives**
 
