@@ -385,6 +385,10 @@ an unsandboxed worker. Confirmed isolated failures release the job claim;
 uncertain outcomes still require operator inspection. Host resource limits
 and repository trust remain operator responsibilities.
 
+A `remediate` or `conflict` run that changes no files fails, even if the worker
+exits cleanly, as it does when it reaches its time limit. Any report it wrote is
+still copied into the worktree.
+
 When a sandboxed worker run fails, the last 8 MiB of its output is saved to
 `.temper/pr-logs/<run-id>.log` in the checkout, readable only by the operator.
 The first line records the elapsed time, the time limit and the cause. Only the

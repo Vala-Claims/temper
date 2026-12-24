@@ -1,6 +1,7 @@
 package prsandbox
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,6 +125,27 @@ func TestResultBoundary(t *testing.T) {
 				t.Fatal("escaped")
 			}
 		})
+	}
+}
+
+func TestEditWithoutChangesFails(t *testing.T) {
+	host, src, out := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(host+"/file", []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := stage(t.Context(), host, src, Job{Action: "classify"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(out+"/"+reports[0], []byte("could not fix"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := collect(host, src, out, before, true); !errors.Is(err, errNoChanges) {
+		t.Fatal("an unchanged edit job must fail", err)
+	}
+	// The explanation survives even though the job failed.
+	if b, err := os.ReadFile(host + "/" + reports[0]); err != nil || string(b) != "could not fix" {
+		t.Fatal("report lost", err)
 	}
 }
 
