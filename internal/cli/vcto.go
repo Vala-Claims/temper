@@ -48,6 +48,6 @@ func vctoCmd() *cobra.Command {
 	snapshot.Flags().StringVar(&asOf, "as-of", "", "snapshot time in RFC3339 (defaults to the current time)")
 	_ = snapshot.MarkFlagRequired("fixture")
 	cmd.AddCommand(snapshot, vctoSyncCmd(), vctoIssuesCmd(), vctoLinearCmd(vcto.ConnectLinearMCP), vctoTriageCmd(vcto.PreviewTriage), vctoDispatchCmd(), vctoWorkersCmd(), vctoPauseCmd(), vctoRunsCmd(), vctoAskCmd(), vctoReviewCmd(), vctoScheduleCmd(), vctoAcceptanceCmd(), vctoTargetCmd(), vctoHandoffCmd(), vctoPublishCmd(), vctoAssignCmd(), vctoConnectorsCmd(), vctoDeciderCmd(), vctoConductorCmd(), vctoServeCmd(), vctoSetupCmd())
-	cmd.AddCommand(vctoAlertsCmd(), vctoWatchPRsCmd(vcto.PollPRs), vctoPRDispatchCmd(), vctoPRPublishCmd(), vctoPRPushCmd(), vctoPRCyclesCmd(), vctoPRMergeCmd(), vctoPRCommentFixCmd(), vctoPRScoreCmd())
+	cmd.AddCommand(vctoAlertsCmd(), vctoWatchPRsCmd(vcto.PollPRs), vctoPRDispatchCmd(), vctoPRPublishCmd(), vctoPRPushCmd(), vctoPRCyclesCmd(), vctoPRMergeCmd(), vctoPRCommentFixCmd(), vctoPRFixCmd(), vctoPRScoreCmd())
 	return cmd
 }

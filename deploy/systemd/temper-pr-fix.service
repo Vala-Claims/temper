@@ -1,0 +1,12 @@
+[Unit]
+Description=Temper trusted fixes for change requests
+
+[Service]
+Type=oneshot
+UMask=0077
+# Long enough for every configured agent in turn.
+TimeoutStartSec=4h
+Environment=PATH=%h/.local/bin:%h/.opencode/bin:%h/.bun/bin:%h/go/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TEMPER_PR_REPO=example/project
+Environment=TEMPER_PR_CHECKOUT=%h/project
+ExecStart=%h/.local/bin/temper vcto pr-fix --repo ${TEMPER_PR_REPO} --checkout ${TEMPER_PR_CHECKOUT} --db %h/.config/temper/vcto/vcto.db --policy %h/.config/temper/vcto/pr-fix.json --config %h/.config/temper/temper.yaml --apply

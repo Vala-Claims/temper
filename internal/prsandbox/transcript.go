@@ -2,6 +2,7 @@ package prsandbox
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,11 +39,20 @@ func (t *tail) bytes() []byte {
 	return t.buf[max(0, len(t.buf)-t.max):]
 }
 
+// KeepTranscript returns a bounded buffer for a run in workspace and a function
+// that saves it. It is for callers that run a worker outside this package.
+func KeepTranscript(workspace, limit string) (io.Writer, func(time.Duration, error)) {
+	output := &tail{max: maxTranscript}
+	return output, func(elapsed time.Duration, cause error) {
+		saveTranscript(workspace, limit, elapsed, cause, output.bytes())
+	}
+}
+
 // saveTranscript keeps a failed worker's output in .temper/pr-logs, outside the
 // worktree, so verification never sees it. The output quotes untrusted PR
 // content, so it is private to the operator. Saving is best effort: it must not
 // replace the failure being reported.
-func saveTranscript(workspace string, elapsed time.Duration, cause error, output []byte) {
+func saveTranscript(workspace, limit string, elapsed time.Duration, cause error, output []byte) {
 	worktrees := filepath.Dir(workspace)
 	if filepath.Base(worktrees) != "worktrees" {
 		return
@@ -51,7 +61,7 @@ func saveTranscript(workspace string, elapsed time.Duration, cause error, output
 	if os.MkdirAll(dir, 0700) != nil {
 		return
 	}
-	header := fmt.Sprintf("elapsed=%s limit=%s cause=%v\n", elapsed.Round(time.Second), workerMaxTime, cause)
+	header := fmt.Sprintf("elapsed=%s limit=%s cause=%v\n", elapsed.Round(time.Second), limit, cause)
 	if os.WriteFile(filepath.Join(dir, filepath.Base(workspace)+".log"), append([]byte(header), output...), 0600) != nil {
 		return
 	}

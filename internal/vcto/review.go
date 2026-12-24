@@ -50,6 +50,9 @@ type ReviewGate struct {
 	CurrentChangesRequested bool     `json:"current_changes_requested,omitempty"`
 	StaleChangesRequested   []string `json:"stale_changes_requested,omitempty"`
 	staleReviewIDs          []string
+	// AgentCommit marks a PR carrying a commit a trusted-fix agent pushed. A
+	// person must merge it.
+	AgentCommit bool `json:"agent_commit,omitempty"`
 }
 
 // OverrideEligible reports whether the operator-configured admin override
@@ -57,7 +60,7 @@ type ReviewGate struct {
 // passed, at least one non-author review exists at the current head, and no
 // unresolved change request remains. It never grants permission by itself.
 func (g ReviewGate) OverrideEligible() bool {
-	return g.Mergeable && g.ChecksGreen && g.Reviewed && !g.ChangesRequested
+	return g.Mergeable && g.ChecksGreen && g.Reviewed && !g.ChangesRequested && !g.AgentCommit
 }
 
 // InspectReviewGate reads GitHub only; it never posts, approves, or merges.
@@ -74,14 +77,27 @@ func inspectReviewGate(ctx context.Context, repo string, number int, bots []stri
 	if number < 1 {
 		return ReviewGate{}, fmt.Errorf("PR number must be positive")
 	}
+	agentCommit := false
 	read := func() (reviewPR, error) {
 		var p reviewPR
-		raw, err := run(ctx, "pr", "view", strconv.Itoa(number), "-R", "github.com/"+repo, "--json", "number,headRefOid,baseRefName,state,mergeStateStatus,reviewDecision,mergeable,isDraft,author")
+		raw, err := run(ctx, "pr", "view", strconv.Itoa(number), "-R", "github.com/"+repo, "--json", "number,headRefOid,baseRefName,state,mergeStateStatus,reviewDecision,mergeable,isDraft,author,commits")
 		if err != nil {
 			return p, fmt.Errorf("read pull request: %w", err)
 		}
 		if json.Unmarshal(raw, &p) != nil || p.Number != number || !gitHubHead.MatchString(p.HeadRefOid) || p.Author.Login == "" || p.BaseRefName == "" {
 			return p, fmt.Errorf("invalid or incomplete pull request metadata")
+		}
+		var history struct {
+			Commits []struct{ MessageBody string }
+		}
+		if json.Unmarshal(raw, &history) != nil {
+			return p, fmt.Errorf("invalid pull request commits")
+		}
+		// GitHub returns at most 100 commits here; a longer history cannot be
+		// cleared, so it also needs a person.
+		agentCommit = len(history.Commits) >= 100
+		for _, c := range history.Commits {
+			agentCommit = agentCommit || strings.Contains(c.MessageBody, agentFixTrailer)
 		}
 		return p, nil
 	}
@@ -130,6 +146,10 @@ func inspectReviewGate(ctx context.Context, repo string, number int, bots []stri
 		return result, nil
 	}
 	evaluateReviewGate(&result, p, reviews, checks, bots)
+	if agentCommit {
+		result.AgentCommit, result.Ready = true, false
+		result.Blockers = append(result.Blockers, "pull request has a commit pushed by a trusted-fix agent (or too many commits to check); a person must merge it")
+	}
 	return result, nil
 }
 

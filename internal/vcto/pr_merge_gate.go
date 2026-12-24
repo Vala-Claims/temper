@@ -286,7 +286,7 @@ func (pass *mergePass) gate(ctx context.Context, o PRMergeOptions, run ghRunner)
 	staleChanges := slices.Clone(gate.StaleChangesRequested)
 	staleDismissed := []string{}
 	if o.Apply && !hasReceipt && p.AllowStaleReviewDismissal && len(gate.staleReviewIDs) > 0 &&
-		!gate.CurrentChangesRequested && gate.Mergeable && gate.ChecksGreen && len(gate.Approvals) > 0 {
+		!gate.CurrentChangesRequested && !gate.AgentCommit && gate.Mergeable && gate.ChecksGreen && len(gate.Approvals) > 0 {
 		message := fmt.Sprintf("Superseded stale change request: current head %.12s has passing checks and a qualifying approval; requested fixes are in place.", o.Head)
 		if err := dismissStaleReviews(ctx, gate.staleReviewIDs, message, run); err != nil {
 			return out, fmt.Errorf("dismiss stale review: %w", err)

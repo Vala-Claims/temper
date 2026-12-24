@@ -148,7 +148,7 @@ func (r *Runner) Run(ctx context.Context, workspace, goal string, job Job) (err 
 			if cause == nil {
 				cause = err
 			}
-			saveTranscript(workspace, time.Since(start), cause, transcript.bytes())
+			saveTranscript(workspace, workerMaxTime, time.Since(start), cause, transcript.bytes())
 		}
 	}()
 	if cause = cmd.Run(); cause != nil || !seen {
