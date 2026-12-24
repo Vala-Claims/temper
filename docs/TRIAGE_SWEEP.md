@@ -940,8 +940,10 @@ For each run it gives the listed reviewers' change requests and unresolved
 comments to the first agent in the list, in a fresh worktree. The `verify`
 script must pass before the change and after it. A passing change is committed
 and pushed to the PR branch with a plain push, never to the default, base or a
-protected branch. Just before pushing, the PR must still be open, at the same
-head and with changes requested. An agent that fails, times out, changes nothing, touches
+protected branch. Just before pushing, the PR must still be open with changes
+requested. If only the base branch was merged into it meanwhile, the fix is
+replayed on the new head and checked again, up to three times; any other new
+commit means nothing is pushed. An agent that fails, times out, changes nothing, touches
 `.github/` or `.env*`, or breaks `verify` is followed by the next one, so an
 agent that is out of credits falls through to another; two agents finding
 nothing to change ends the run. List a self-hosted model
