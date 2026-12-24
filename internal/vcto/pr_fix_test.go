@@ -21,6 +21,8 @@ type fixFixture struct {
 	commitBodies       []string
 	reviewer, branch   string
 	liveState          string
+	// move changes the branch while the agent is working.
+	move func()
 }
 
 func (f *fixFixture) git(dir string, args ...string) string {
@@ -79,6 +81,14 @@ func newFixFixture(t *testing.T) *fixFixture {
 	}
 	f.options.gh = func(_ context.Context, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
+		liveHead := f.head
+		if strings.Contains(joined, "state,headRefOid,reviewDecision") {
+			if f.move != nil {
+				f.move()
+				f.move = nil
+			}
+			liveHead = f.remoteHead()
+		}
 		var v any
 		switch {
 		case strings.HasPrefix(joined, "pr list"):
@@ -89,7 +99,7 @@ func newFixFixture(t *testing.T) *fixFixture {
 			for _, body := range f.commitBodies {
 				commits = append(commits, map[string]string{"messageBody": body})
 			}
-			v = map[string]any{"commits": commits, "state": f.liveState, "headRefOid": f.head, "reviewDecision": "CHANGES_REQUESTED"}
+			v = map[string]any{"commits": commits, "state": f.liveState, "headRefOid": liveHead, "reviewDecision": "CHANGES_REQUESTED"}
 		case strings.HasPrefix(joined, "pr comment"):
 			f.comments = append(f.comments, args[len(args)-1])
 			return nil, nil
@@ -166,6 +176,45 @@ func TestFixPushesNothingWhenItShouldNot(t *testing.T) {
 				t.Fatalf("something was pushed: %+v", r)
 			}
 		})
+	}
+}
+
+// someoneElse commits to branch from a second clone while the agent works,
+// then optionally merges it into the PR branch.
+func (f *fixFixture) someoneElse(branch string, mergeIntoFeature bool) {
+	dir := filepath.Join(f.t.TempDir(), "other")
+	f.git(filepath.Dir(dir), "clone", f.remote, dir)
+	for _, kv := range [][2]string{{"user.name", "Other"}, {"user.email", "other@example.test"}, {"commit.gpgsign", "false"}} {
+		f.git(dir, "config", kv[0], kv[1])
+	}
+	f.git(dir, "checkout", branch)
+	if err := os.WriteFile(filepath.Join(dir, "other.txt"), []byte("theirs"), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+	f.git(dir, "add", "other.txt")
+	f.git(dir, "commit", "-m", "their change")
+	f.git(dir, "push", "origin", branch)
+	if mergeIntoFeature {
+		f.git(dir, "checkout", "feature")
+		f.git(dir, "merge", "--no-ff", "-m", "Merge branch", branch)
+		f.git(dir, "push", "origin", "feature")
+	}
+}
+
+func TestFixFollowsABaseMergeButNotOtherCommits(t *testing.T) {
+	f := newFixFixture(t)
+	f.options.Policy.Agents = []string{"worker"}
+	f.move = func() { f.someoneElse("main", true) }
+	r := f.run()
+	if r.State != "pushed" || f.remoteHead() != r.PushedSHA || f.git(f.remote, "show", "feature:file.txt") != "fixed" || f.git(f.remote, "show", "feature:other.txt") != "theirs" {
+		t.Fatalf("fix did not follow the base merge: %+v", r)
+	}
+
+	f = newFixFixture(t)
+	f.options.Policy.Agents = []string{"worker"}
+	f.move = func() { f.someoneElse("feature", false) }
+	if r = f.run(); r.PushedSHA != "" || f.git(f.remote, "show", "feature:file.txt") != "bug" || !strings.Contains(r.Reason, "other commits") {
+		t.Fatalf("pushed over someone else's commit: %+v", r)
 	}
 }
 

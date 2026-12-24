@@ -380,10 +380,10 @@ func applyFix(ctx context.Context, o PRFixOptions, limits prFixLimits, pr fixPR,
 	defer os.RemoveAll(ghConfig)
 	env := agentEnv(ghConfig)
 
-	// Run try in a fresh worktree of the PR head and remove it afterwards.
-	inWorktree := func(try func(dir string) error) error {
+	// Run try in a fresh worktree of head and remove it afterwards.
+	inWorktree := func(head string, try func(dir string) error) error {
 		dir := filepath.Join(root, ".temper", "worktrees", uuid.NewString())
-		if _, err := gitQuiet(ctx, root, "worktree", "add", "--detach", dir, pr.HeadRefOID); err != nil {
+		if _, err := gitQuiet(ctx, root, "worktree", "add", "--detach", dir, head); err != nil {
 			return fmt.Errorf("create worktree: %w", err)
 		}
 		defer func() {
@@ -403,7 +403,7 @@ func applyFix(ctx context.Context, o PRFixOptions, limits prFixLimits, pr fixPR,
 		return err
 	}
 	// Do not spend agent credits against a check that cannot pass here.
-	if err := inWorktree(verify); err != nil {
+	if err := inWorktree(pr.HeadRefOID, verify); err != nil {
 		report.Reason = "verify fails before any change: " + err.Error()
 		return nil
 	}
@@ -412,7 +412,7 @@ func applyFix(ctx context.Context, o PRFixOptions, limits prFixLimits, pr fixPR,
 	for _, name := range o.Policy.Agents {
 		attempt := PRFixAttempt{Agent: name}
 		var commit string
-		err := inWorktree(func(dir string) error {
+		err := inWorktree(pr.HeadRefOID, func(dir string) error {
 			spec, _ := agent.ExecSpec(name, o.Config)
 			command := strings.TrimSpace(spec.Command)
 			if command == "" {
@@ -458,7 +458,23 @@ func applyFix(ctx context.Context, o PRFixOptions, limits prFixLimits, pr fixPR,
 			continue
 		}
 		report.Attempts = append(report.Attempts, attempt)
-		return pushFix(ctx, o, root, pr, commit, report)
+		// replay moves the fix onto a newer head and checks it again.
+		replay := func(head, fix string) (string, error) {
+			var moved string
+			err := inWorktree(head, func(dir string) error {
+				if _, err := gitQuiet(ctx, dir, "cherry-pick", fix); err != nil {
+					return fmt.Errorf("the fix no longer applies")
+				}
+				if err := verify(dir); err != nil {
+					return fmt.Errorf("verify failed: %w", err)
+				}
+				out, err := gitQuiet(ctx, dir, "rev-parse", "HEAD")
+				moved = strings.TrimSpace(out)
+				return err
+			})
+			return moved, err
+		}
+		return pushFix(ctx, o, root, pr, commit, replay, report)
 	}
 	report.Reason = "no configured agent produced a verified fix"
 	return nil
@@ -497,23 +513,43 @@ func stageFix(ctx context.Context, dir, head string) error {
 	return nil
 }
 
-func pushFix(ctx context.Context, o PRFixOptions, root string, pr fixPR, commit string, report *PRFixReport) error {
-	// The agent had a shell in this repository; confirm the remote again.
-	if _, _, err := o.checkout(ctx, o.Checkout, o.Repo); err != nil {
-		return err
+// maxReplays bounds how often a fix follows a branch that keeps moving.
+const maxReplays = 3
+
+// pushFix pushes commit, made on top of pr.HeadRefOID. A busy repository has
+// the base merged into open branches while an agent works; when that is all
+// that happened, the fix is replayed on the new head and checked again.
+func pushFix(ctx context.Context, o PRFixOptions, root string, pr fixPR, commit string, replay func(string, string) (string, error), report *PRFixReport) error {
+	head := pr.HeadRefOID
+	for replays := 0; ; replays++ {
+		// The agent had a shell in this repository; confirm the remote again.
+		if _, _, err := o.checkout(ctx, o.Checkout, o.Repo); err != nil {
+			return err
+		}
+		// A plain push would not notice a merged, closed or re-reviewed PR.
+		raw, err := o.gh(ctx, "pr", "view", strconv.Itoa(pr.Number), "-R", "github.com/"+o.Repo, "--json", "state,headRefOid,reviewDecision")
+		var live struct{ State, HeadRefOID, ReviewDecision string }
+		if err != nil || json.Unmarshal(raw, &live) != nil {
+			return fmt.Errorf("cannot re-read the pull request before pushing")
+		}
+		if live.State != "OPEN" || live.ReviewDecision != "CHANGES_REQUESTED" {
+			report.Reason = "pull request was merged, closed or re-reviewed while the agent worked; nothing pushed"
+			return nil
+		}
+		if live.HeadRefOID == head {
+			break
+		}
+		if replays == maxReplays || !onlyBaseMerged(ctx, root, pr, head, live.HeadRefOID) {
+			report.Reason = "the branch gained other commits or kept moving while the agent worked; nothing pushed"
+			return nil
+		}
+		if commit, err = replay(live.HeadRefOID, commit); err != nil {
+			report.Reason = "after the base was merged into the branch, " + err.Error() + "; nothing pushed"
+			return nil
+		}
+		head = live.HeadRefOID
 	}
-	// The PR may have been merged, closed, re-reviewed or updated during a long
-	// run. A plain push would only notice the last of those.
-	raw, err := o.gh(ctx, "pr", "view", strconv.Itoa(pr.Number), "-R", "github.com/"+o.Repo, "--json", "state,headRefOid,reviewDecision")
-	var live struct{ State, HeadRefOID, ReviewDecision string }
-	if err != nil || json.Unmarshal(raw, &live) != nil {
-		return fmt.Errorf("cannot re-read the pull request before pushing")
-	}
-	if live.State != "OPEN" || live.HeadRefOID != pr.HeadRefOID || live.ReviewDecision != "CHANGES_REQUESTED" {
-		report.Reason = "pull request was merged, closed, re-reviewed or updated while the agent worked; nothing pushed"
-		return nil
-	}
-	// A plain push: it is rejected if the branch moved while the agent worked.
+	// A plain push: it is rejected if the branch moved since the read above.
 	if _, err := gitQuiet(ctx, root, "push", "origin", commit+":refs/heads/"+pr.HeadRefName); err != nil {
 		report.Reason = "push rejected; the branch may have moved"
 		return fmt.Errorf("push: %w", err)
@@ -525,4 +561,20 @@ func pushFix(ctx context.Context, o PRFixOptions, root string, pr fixPR, commit 
 		}
 	}
 	return nil
+}
+
+// onlyBaseMerged reports whether every commit between from and to is either a
+// merge or already on the base branch.
+func onlyBaseMerged(ctx context.Context, root string, pr fixPR, from, to string) bool {
+	if !gitHubHead.MatchString(to) {
+		return false
+	}
+	if _, err := gitQuiet(ctx, root, "fetch", "--no-tags", "origin", pr.HeadRefName, pr.BaseRefName); err != nil {
+		return false
+	}
+	if _, err := gitQuiet(ctx, root, "merge-base", "--is-ancestor", from, to); err != nil {
+		return false
+	}
+	out, err := gitQuiet(ctx, root, "rev-list", "--no-merges", to, "^"+from, "^refs/remotes/origin/"+pr.BaseRefName)
+	return err == nil && strings.TrimSpace(out) == ""
 }
