@@ -136,7 +136,10 @@ data: [DONE]
 	}))
 	defer up.Close()
 	dir := t.TempDir()
-	work := t.TempDir()
+	work := filepath.Join(t.TempDir(), "worktrees", "run")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
 	sentinel := filepath.Join(dir, "sentinel")
 	for path, data := range map[string]string{sentinel: "private", work + "/source": "original", work + "/.git": "private", work + "/.env": "fake", work + "/host-addr": up.Listener.Addr().String(), work + "/pr-comments.json": `{"schema_version":1,"comments":[]}`} {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
@@ -180,6 +183,9 @@ data: [DONE]
 	}
 	if err := r.Run(ctx, work, "fail", job); err != errFailed {
 		t.Fatal("unsafe failure", err)
+	}
+	if log := string(mustRead(filepath.Join(filepath.Dir(filepath.Dir(work)), "pr-logs", "run.log"))); !strings.Contains(log, "cause=exit status") {
+		t.Fatal("failed run left no transcript", log)
 	}
 	short, stop := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer stop()
