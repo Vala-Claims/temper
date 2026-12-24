@@ -502,6 +502,17 @@ func pushFix(ctx context.Context, o PRFixOptions, root string, pr fixPR, commit 
 	if _, _, err := o.checkout(ctx, o.Checkout, o.Repo); err != nil {
 		return err
 	}
+	// The PR may have been merged, closed, re-reviewed or updated during a long
+	// run. A plain push would only notice the last of those.
+	raw, err := o.gh(ctx, "pr", "view", strconv.Itoa(pr.Number), "-R", "github.com/"+o.Repo, "--json", "state,headRefOid,reviewDecision")
+	var live struct{ State, HeadRefOID, ReviewDecision string }
+	if err != nil || json.Unmarshal(raw, &live) != nil {
+		return fmt.Errorf("cannot re-read the pull request before pushing")
+	}
+	if live.State != "OPEN" || live.HeadRefOID != pr.HeadRefOID || live.ReviewDecision != "CHANGES_REQUESTED" {
+		report.Reason = "pull request was merged, closed, re-reviewed or updated while the agent worked; nothing pushed"
+		return nil
+	}
 	// A plain push: it is rejected if the branch moved while the agent worked.
 	if _, err := gitQuiet(ctx, root, "push", "origin", commit+":refs/heads/"+pr.HeadRefName); err != nil {
 		report.Reason = "push rejected; the branch may have moved"
