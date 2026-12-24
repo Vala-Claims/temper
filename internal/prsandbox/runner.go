@@ -93,7 +93,8 @@ func sandboxCommand(ctx context.Context, r *Runner, extra ...string) *exec.Cmd {
 	return cmd
 }
 
-// Keep the OMP print-mode completion signal without buffering its transcript.
+// Keep the OMP print-mode completion signal. Only a bounded tail of the
+// transcript is buffered, and it is saved only when the run fails.
 type outputSeen bool
 
 func (s *outputSeen) Write(p []byte) (int, error) {
@@ -105,7 +106,7 @@ func (s *outputSeen) Write(p []byte) (int, error) {
 
 // Run stages a private source tree, starts a single inference broker and
 // imports results only after Bubblewrap has reaped the namespace.
-func (r *Runner) Run(ctx context.Context, workspace, goal string, job Job) error {
+func (r *Runner) Run(ctx context.Context, workspace, goal string, job Job) (err error) {
 	if r == nil || r.self == "" {
 		return errUnavailable
 	}
@@ -137,8 +138,20 @@ func (r *Runner) Run(ctx context.Context, workspace, goal string, job Job) error
 	}
 	cmd := r.command(ctx, mount, src, "/work", "--bind", out, "/work/"+outputDir, "--ro-bind", sock, "/spark.sock", "--chdir", "/work", bridgePath, job.Action, r.model, goal)
 	var seen outputSeen
-	cmd.Stdout = &seen
-	if err := cmd.Run(); err != nil || !seen {
+	transcript := &tail{max: maxTranscript}
+	cmd.Stdout = io.MultiWriter(&seen, transcript)
+	cmd.Stderr = transcript
+	start := time.Now()
+	var cause error
+	defer func() {
+		if err != nil {
+			if cause == nil {
+				cause = err
+			}
+			saveTranscript(workspace, time.Since(start), cause, transcript.bytes())
+		}
+	}()
+	if cause = cmd.Run(); cause != nil || !seen {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -147,8 +160,8 @@ func (r *Runner) Run(ctx context.Context, workspace, goal string, job Job) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := collect(workspace, src, out, before, edit); err != nil {
-		if errors.Is(err, ErrReportRejected) {
+	if cause = collect(workspace, src, out, before, edit); cause != nil {
+		if errors.Is(cause, ErrReportRejected) {
 			return ErrReportRejected
 		}
 		return errors.New("isolated PR output rejected")

@@ -385,6 +385,12 @@ an unsandboxed worker. Confirmed isolated failures release the job claim;
 uncertain outcomes still require operator inspection. Host resource limits
 and repository trust remain operator responsibilities.
 
+When a sandboxed worker run fails, the last 8 MiB of its output is saved to
+`.temper/pr-logs/<run-id>.log` in the checkout, readable only by the operator.
+The first line records the elapsed time, the time limit and the cause. Only the
+10 newest logs are kept. The output quotes untrusted pull request content, so
+treat it as data. Successful runs keep no transcript.
+
 ### Policy-controlled PR review consumer (opt-in)
 
 The preview path above never launches an agent. To enable the first autonomous

@@ -120,7 +120,7 @@ func bridge(action, model, goal string) error {
 	// rules or LSP discovery into the sandboxed worker. Report-only jobs get
 	// only the tools needed to write their output; no shell is exposed.
 	cmd := exec.Command("/bin/omp", ompArgs(action, model, prompt)...)
-	cmd.Stdout = os.Stdout
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
 }
 
