@@ -20,6 +20,7 @@ type fixFixture struct {
 	comments           []string
 	commitBodies       []string
 	reviewer, branch   string
+	liveState          string
 }
 
 func (f *fixFixture) git(dir string, args ...string) string {
@@ -39,7 +40,7 @@ func newFixFixture(t *testing.T) *fixFixture {
 		t.Skip("POSIX shell agents")
 	}
 	tmp := t.TempDir()
-	f := &fixFixture{t: t, repo: filepath.Join(tmp, "repo"), remote: filepath.Join(tmp, "origin.git"), reviewer: "cursor", branch: "feature"}
+	f := &fixFixture{t: t, repo: filepath.Join(tmp, "repo"), remote: filepath.Join(tmp, "origin.git"), reviewer: "cursor", branch: "feature", liveState: "OPEN"}
 	f.git(tmp, "init", "--bare", "-b", "main", f.remote)
 	f.git(tmp, "clone", f.remote, f.repo)
 	for _, kv := range [][2]string{{"user.name", "Fixture"}, {"user.email", "fixture@example.test"}, {"commit.gpgsign", "false"}} {
@@ -88,7 +89,7 @@ func newFixFixture(t *testing.T) *fixFixture {
 			for _, body := range f.commitBodies {
 				commits = append(commits, map[string]string{"messageBody": body})
 			}
-			v = map[string]any{"commits": commits}
+			v = map[string]any{"commits": commits, "state": f.liveState, "headRefOid": f.head, "reviewDecision": "CHANGES_REQUESTED"}
 		case strings.HasPrefix(joined, "pr comment"):
 			f.comments = append(f.comments, args[len(args)-1])
 			return nil, nil
@@ -150,10 +151,11 @@ func TestFixPushesNothingWhenItShouldNot(t *testing.T) {
 		"agent tries to push to main": func(f *fixFixture) {
 			f.options.Policy.Agents = []string{"escapee"}
 		},
-		"unlisted reviewer": func(f *fixFixture) { f.reviewer = "stranger" },
-		"default branch":    func(f *fixFixture) { f.branch = "main" },
-		"fix limit":         func(f *fixFixture) { f.commitBodies = []string{agentFixTrailer + " a", agentFixTrailer + " b"} },
-		"preview":           func(f *fixFixture) { f.options.Apply = false },
+		"unlisted reviewer":    func(f *fixFixture) { f.reviewer = "stranger" },
+		"default branch":       func(f *fixFixture) { f.branch = "main" },
+		"fix limit":            func(f *fixFixture) { f.commitBodies = []string{agentFixTrailer + " a", agentFixTrailer + " b"} },
+		"merged while working": func(f *fixFixture) { f.liveState = "MERGED" },
+		"preview":              func(f *fixFixture) { f.options.Apply = false },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixFixture(t)
