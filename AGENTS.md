@@ -37,7 +37,7 @@ A failed sandbox run, and every trusted-fix run, leaves its output in `.temper/p
 **Known gaps**
 
 - The sandboxed `remediate` and `conflict` routes still use OMP and Spark only and never push. `pr-fix` does not handle merge conflicts.
-- The sandboxed queue has one shared slot, so reviews can queue for hours.
+- The sandboxed queue has one shared slot, so reviews can queue for hours. A run that dies without a verified outcome holds that slot only until its lease expires; the next apply pass reclaims it automatically.
 - Trusted fix does not read remaining quota; it finds out by running the agent.
 
 **Where configuration lives**

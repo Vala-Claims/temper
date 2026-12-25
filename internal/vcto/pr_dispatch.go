@@ -298,6 +298,14 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 		return err
 	}
 	defer ledger.Close()
+	// Reclaim capacity from runs that died without a verified outcome before
+	// counting held claims, so one stale reservation cannot starve the pass.
+	// Preview never writes.
+	if o.Apply {
+		if _, err := ledger.ReleaseExpiredReservations(ctx, time.Now()); err != nil && o.Stderr != nil {
+			fmt.Fprintf(o.Stderr, "reservation recovery warning: %v\n", err)
+		}
+	}
 	claims, err := ledger.DispatchClaims(ctx)
 	if err != nil {
 		return err
