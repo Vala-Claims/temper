@@ -95,11 +95,9 @@ func linearOAuthBridge(ctx context.Context, profile string, stderr io.Writer) (*
 	cmd := exec.CommandContext(ctx, npx, "--yes", "--registry=https://registry.npmjs.org", linearMCPBridge, linearMCPEndpoint,
 		"--transport", "http-only", "--static-oauth-client-metadata", `{"client_name":"Temper","scope":"read write"}`)
 	cmd.Stderr = newMCPRemoteLogFilter(stderr)
-	if stderr != nil {
-		if isHeadless() {
-			fmt.Fprintln(stderr, "linear oauth: headless mode — open the printed URL on any device and paste the code at the prompt")
-		}
-	}
+	// No prompt is printed here: with a stored token the bridge connects
+	// silently, and when interactive authorization is actually required the
+	// bridge prints its own URL and prompt to stderr (passed through above).
 	cmd.Env = []string{
 		"MCP_REMOTE_CONFIG_DIR=" + dir,
 		"PATH=" + pathWithDir(os.Getenv("PATH"), filepath.Dir(npx)),
@@ -292,7 +290,7 @@ func inspectLinearMCP(ctx context.Context, endpoint string, transport mcp.Transp
 		}
 		cursor = page.NextCursor
 		if cursor == "" {
-			if !slices.Contains(result.Tools, "list_issues") || !slices.Contains(result.Tools, "save_issue") {
+			if !linearToolsAdvertiseReadWrite(result.Tools) {
 				return LinearMCPConnection{}, errors.New("Linear MCP did not advertise issue read and write tools; check workspace access and OAuth consent")
 			}
 			slices.Sort(result.Tools)
@@ -305,4 +303,15 @@ func inspectLinearMCP(ctx context.Context, endpoint string, transport mcp.Transp
 		seen[cursor] = true
 	}
 	return LinearMCPConnection{}, errors.New("Linear MCP tool pagination exceeded its limit")
+}
+
+// linearToolsAdvertiseReadWrite reports whether the advertised catalog
+// includes an issue read and an issue write. Linear renamed its advertised
+// tools from snake_case (list_issues, save_issue) to PascalCase (ListIssues,
+// CreateIssue, UpdateIssue) while keeping the legacy names callable, so
+// either generation satisfies verification; callers keep the legacy aliases.
+func linearToolsAdvertiseReadWrite(tools []string) bool {
+	hasRead := slices.Contains(tools, "list_issues") || slices.Contains(tools, "ListIssues")
+	hasWrite := slices.Contains(tools, "save_issue") || slices.Contains(tools, "CreateIssue") || slices.Contains(tools, "UpdateIssue")
+	return hasRead && hasWrite
 }

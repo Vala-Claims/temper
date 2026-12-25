@@ -253,3 +253,24 @@ func TestIsHeadless(t *testing.T) {
 		t.Fatal("WAYLAND_DISPLAY set should not read headless")
 	}
 }
+
+func TestLinearToolsAdvertiseReadWriteAcceptsBothGenerations(t *testing.T) {
+	cases := []struct {
+		tools []string
+		want  bool
+	}{
+		{[]string{"list_issues", "save_issue"}, true},
+		{[]string{"ListIssues", "CreateIssue"}, true},
+		{[]string{"ListIssues", "UpdateIssue"}, true},
+		{[]string{"list_issues", "UpdateIssue"}, true},
+		{[]string{"ListIssues"}, false},
+		{[]string{"save_issue"}, false},
+		{[]string{"ListIssueLabels", "CreateIssueLabel"}, false},
+		{nil, false},
+	}
+	for _, c := range cases {
+		if got := linearToolsAdvertiseReadWrite(c.tools); got != c.want {
+			t.Fatalf("tools %v: got %v, want %v", c.tools, got, c.want)
+		}
+	}
+}
