@@ -1044,8 +1044,12 @@ builder identity and isolation gating all still apply per job. Confirmed
 terminal outcomes — completed, failed, cancelled or a refused isolation probe
 — release both the dispatch claim and the per-PR slot immediately; uncertain
 outcomes retain both until an operator reconciles them, so nothing is
-relaunched blindly and held slots keep consuming capacity. Replays across a
-restart report `already_reserved`; the ledger remains the single state.
+relaunched blindly and held slots keep consuming capacity. Every lease carries
+a deadline: on the next apply pass, reservations whose lease has expired are
+deleted automatically, so one run that dies without a terminal state cannot
+wedge the queue. Expired leases are never released while the deadline is in
+the future, so a slow but live run keeps its slot. Replays across a restart
+report `already_reserved`; the ledger remains the single state.
 
 This changes no live policy: runner still runs one active review, and raising
 `max_concurrent` is a per-repository operator decision with all trust, quota

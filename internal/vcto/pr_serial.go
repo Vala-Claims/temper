@@ -25,6 +25,23 @@ func prSerialKey(repo string, pr int) string {
 	return strings.ToLower(repo) + "#" + strconv.Itoa(pr)
 }
 
+// ReleaseExpiredReservations deletes held reservation rows whose lease has
+// expired: per-PR serial locks and dispatch worker claims. The lease is the
+// deadline for a verified outcome; without recovery, one run that dies
+// without recording one holds its slot — and through the concurrency limit
+// the whole queue — forever. The next dispatch pass reclaims the capacity
+// automatically. Live leases are never touched, so nothing is relaunched
+// while its run may still be working.
+func (l *Ledger) ReleaseExpiredReservations(ctx context.Context, now time.Time) (int64, error) {
+	r, err := l.db.ExecContext(ctx, `DELETE FROM action_journal WHERE scope IN (?,?) AND outcome='' AND lease_until_ns > 0 AND lease_until_ns < ?`,
+		prSerialScope, dispatchJournalScope, now.UnixNano())
+	if err != nil {
+		return 0, err
+	}
+	n, err := r.RowsAffected()
+	return n, err
+}
+
 // ReservePRSerial atomically claims the launch slot for one pull request.
 // The count-then-insert pair runs inside the ledger's immediate transaction,
 // so competing schedulers can never exceed the repository limit together,
@@ -41,7 +58,7 @@ func (l *Ledger) ReservePRSerial(ctx context.Context, repo string, pr, limit int
 	}
 	defer tx.Rollback()
 	var held int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM action_journal WHERE scope=? AND outcome='' AND action_key LIKE ? ESCAPE '\'`, prSerialScope, prefix+"%").Scan(&held); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM action_journal WHERE scope=? AND outcome='' AND lease_until_ns > ? AND action_key LIKE ? ESCAPE '\'`, prSerialScope, now.UnixNano(), prefix+"%").Scan(&held); err != nil {
 		return false, "", err
 	}
 	if held >= limit {
@@ -63,8 +80,9 @@ func (l *Ledger) ReservePRSerial(ctx context.Context, repo string, pr, limit int
 
 // ReleasePRSerial frees the per-PR slot after an externally verified run
 // outcome by deleting the lock row (the dispatch claim remains the audit
-// trail); uncertain outcomes keep the row held for recovery, which also
-// keeps consuming capacity until an operator reconciles it.
+// trail). An uncertain outcome keeps the row held only until its lease
+// expires; ReleaseExpiredReservations then reclaims the capacity, so a run
+// that dies without recording a terminal state cannot wedge the queue.
 func (l *Ledger) ReleasePRSerial(ctx context.Context, repo string, pr int, worker, outcome string) (bool, error) {
 	if strings.TrimSpace(outcome) == "" || !teamPattern.MatchString(worker) {
 		return false, fmt.Errorf("serial release requires a worker and verified outcome")
