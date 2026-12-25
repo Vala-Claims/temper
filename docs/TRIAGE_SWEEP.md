@@ -169,7 +169,12 @@ Use `temper vcto watch-prs --repo OWNER/REPO --interval 2m` to observe PRs
 without rerunning triage, refreshing quotas, or contacting a model. This is a
 separate, read-only command. It does not trigger the conductor, dispatch agents,
 reply, approve or merge. It requires a signed-in `gh` with read access to the
-repository, reviews, checks and commit statuses on github.com.
+repository, reviews, checks and commit statuses on github.com. PR review and
+merge inspection additionally requires **gh 2.47.0 or newer** for `gh api
+--paginate --slurp`; older distribution packages may fail with `unknown flag:
+--slurp`. Verify the `gh` selected by the service's `PATH`, not just an
+interactive shell, with `gh api --help | grep -- --slurp`. Put a newer `gh` in
+`~/.local/bin` ahead of `/usr/bin` if the distribution package is too old.
 
 For a manual test, run this twice with the same scratch checkpoint:
 
