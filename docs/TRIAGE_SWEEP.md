@@ -864,10 +864,13 @@ abandoned rather than in progress, and never blocks a merge.
 
 Use the same private ledger for all scanners and pinned `pr-merge --apply`
 commands. They share a per-repository `merge-lock` for the whole pass. A
-competing apply refuses rather than waiting on stale state. After a crash,
-confirm no apply is running and reconcile GitHub's merge and deployment state
-before clearing an orphaned lock. Do not remove per-PR merge receipts or
-unverified claims. The runner timer scans every 2 minutes using `pr-merge.json`;
+competing apply refuses rather than waiting on stale state. The lock has a
+10-minute lease; an unfinished row whose lease expires is reclaimed atomically
+by the next apply, so a crashed scanner cannot wedge later scans. Live leases
+and completed claims are never replaced. After a crash, inspect GitHub's merge
+and deployment state before relying on later results; per-PR merge receipts and
+unverified claims are never automatically removed or reissued. The runner timer
+scans every 2 minutes using `pr-merge.json`;
 remove the timer or set `allow_merge: false` to stop automatic merges.
 
 #### Unattended condition alerts

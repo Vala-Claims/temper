@@ -38,7 +38,8 @@ func beginMergePass(ctx context.Context, repo, db string, policy PRMergePolicy, 
 		return pass, nil
 	}
 	pass.owner = rand.Text()
-	ok, err := l.ClaimAction(ctx, scope, mergeLockKey, pass.owner, time.Now().Add(10*time.Minute))
+	now := time.Now()
+	ok, err := l.claimMergeLock(ctx, scope, pass.owner, now, now.Add(10*time.Minute))
 	if err != nil || !ok {
 		l.Close()
 		if err != nil {
@@ -47,6 +48,25 @@ func beginMergePass(ctx context.Context, repo, db string, policy PRMergePolicy, 
 		return nil, fmt.Errorf("repository merge lock held for %s; inspect the ledger if no apply is running", repo)
 	}
 	return pass, nil
+}
+
+// claimMergeLock acquires the temporary repository mutex. Unlike durable
+// action claims, an unfinished merge-lock row has no outcome to reconcile;
+// once its deadline passes, an orphaned run can no longer justify blocking
+// every future pass. The conflict update is atomic, while a live holder or a
+// finished claim still prevents acquisition. Per-PR merge claims stay durable
+// and are deliberately never reissued.
+func (l *Ledger) claimMergeLock(ctx context.Context, scope Enrollment, owner string, now, until time.Time) (bool, error) {
+	if len(scope.repos) == 0 || len(scope.teams) == 0 || owner == "" || !until.After(now) {
+		return false, fmt.Errorf("invalid merge lock claim")
+	}
+	r, err := l.db.ExecContext(ctx, `INSERT INTO action_journal(scope,action_key,owner,lease_until_ns,created_ns) VALUES (?,?,?,?,?) ON CONFLICT(scope,action_key) DO UPDATE SET owner=excluded.owner,lease_until_ns=excluded.lease_until_ns,created_ns=excluded.created_ns,outcome='',outcome_ns=0 WHERE action_journal.outcome='' AND action_journal.lease_until_ns > 0 AND action_journal.lease_until_ns < ?`,
+		scope.key(), mergeLockKey, owner, until.UnixNano(), now.UnixNano(), now.UnixNano())
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
 }
 
 func (p *mergePass) close(result *error) {
