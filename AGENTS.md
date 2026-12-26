@@ -66,7 +66,7 @@ Key components:
 ## Development Setup
 
 ### Prerequisites
-- Go 1.25.0+
+- Go 1.27.5+
 - Optional: Ollama (for reflex judge), or configure other providers via API keys.
 
 ### Building
