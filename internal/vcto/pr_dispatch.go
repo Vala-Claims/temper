@@ -305,6 +305,7 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 		if _, err := ledger.ReleaseExpiredReservations(ctx, time.Now()); err != nil && o.Stderr != nil {
 			fmt.Fprintf(o.Stderr, "reservation recovery warning: %v\n", err)
 		}
+		pruneStalePRWorktrees(ctx, o)
 	}
 	claims, err := ledger.DispatchClaims(ctx)
 	if err != nil {
