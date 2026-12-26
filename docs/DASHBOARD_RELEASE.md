@@ -107,3 +107,6 @@ xcodebuild -project TemperDashboard.xcodeproj -scheme TemperDashboard build
 
 - App Store distribution (TestFlight / MAS entitlements)
 - Auto-update / Sparkle integration
+
+See [DASHBOARD_UPDATES.md](DASHBOARD_UPDATES.md) for the VAL-5090
+evaluation of Sparkle auto-update and App Store feasibility.
