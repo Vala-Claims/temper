@@ -1,0 +1,10 @@
+[Unit]
+Description=Temper automatic policy-gated PR merge scan
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=5min
+Environment=PATH=%h/.local/bin:%h/go/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TEMPER_PR_REPO=example/project
+ExecStart=%h/.local/bin/temper vcto pr-merge --open --repo ${TEMPER_PR_REPO} --db %h/.config/temper/vcto/vcto.db --policy %h/.config/temper/vcto/pr-merge.json --apply --config %h/.config/temper/temper.yaml

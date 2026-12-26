@@ -149,6 +149,7 @@ func vctoSetupCmd() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), "      temper vcto triage sweep --profile", profile, "--db", dbPath, "(preview)")
 				fmt.Fprintln(cmd.OutOrStdout(), "      add --apply after verifying, or rerun with --install-systemd")
 			}
+			printVCTOChecklist(cmd)
 			return nil
 		},
 	}
@@ -165,6 +166,25 @@ func vctoSetupCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would be written without changing files")
 	_ = cmd.MarkFlagRequired("team")
 	return cmd
+}
+
+// printVCTOChecklist lists the rest of the unattended VCTO automation that
+// setup does not install itself: unit templates live in deploy/systemd/ in
+// the source tree, policies in the vcto config dir. `temper doctor` verifies
+// the same surface afterwards.
+func printVCTOChecklist(cmd *cobra.Command) {
+	out := cmd.OutOrStdout()
+	fmt.Fprintln(out, "VCTO automation checklist (units from deploy/systemd/, policies in ~/.config/temper/vcto/):")
+	for _, unit := range doctorUnits {
+		fmt.Fprintln(out, "  install+enable:", unit)
+	}
+	fmt.Fprintln(out, "  more units (oneshot services/timers): temper-pr-dispatch.service, temper-pr-review.service,")
+	fmt.Fprintln(out, "    temper-pr-merge.service, temper-pr-fix.service, temper-pr-comment-fix.service,")
+	fmt.Fprintln(out, "    temper-triage.service, temper-worker-health.service, temper-alerts.{service,timer}")
+	for _, name := range doctorPolicyFiles {
+		fmt.Fprintln(out, "  policy:", name)
+	}
+	fmt.Fprintln(out, "  verify with: temper doctor")
 }
 
 // conductorService renders the same single pass for dry-run and installation.

@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +29,9 @@ type doctorReport struct {
 	Connectors []connectorStatusEntry `json:"connectors"`
 	Ledger     doctorLedger           `json:"ledger"`
 	GH         doctorGH               `json:"gh"`
+	Services   []doctorService        `json:"services,omitempty"`
+	Policies   []doctorPolicy         `json:"policies,omitempty"`
+	Workers    *doctorWorkers         `json:"workers,omitempty"`
 	Fixes      []string               `json:"fixes,omitempty"`
 	OK         bool                   `json:"ok"`
 }
@@ -57,6 +62,63 @@ type doctorLedger struct {
 type doctorGH struct {
 	Found   bool   `json:"found"`
 	Version string `json:"version,omitempty"`
+	TooOld  bool   `json:"too_old,omitempty"`
+}
+
+// doctorService is one systemd user unit Temper's unattended automation
+// expects to be active. State is the ActiveState value, "missing" when the
+// unit is not installed, or "unsupported" off Linux.
+type doctorService struct {
+	Unit  string `json:"unit"`
+	State string `json:"state"`
+}
+
+// doctorPolicy reports one VCTO policy file under the vcto config dir.
+type doctorPolicy struct {
+	Name          string `json:"name"`
+	Found         bool   `json:"found"`
+	Valid         bool   `json:"valid,omitempty"`
+	Error         string `json:"error,omitempty"`
+	MaxConcurrent int    `json:"max_concurrent,omitempty"`
+}
+
+// doctorWorkers summarizes the stored worker inventory without probing:
+// Ready counts workers whose last health observation is still within its
+// validity window.
+type doctorWorkers struct {
+	Path  string `json:"path"`
+	Count int    `json:"count"`
+	Ready int    `json:"ready"`
+	Error string `json:"error,omitempty"`
+}
+
+// ghMinVersion is the oldest gh whose `pr view --json ... --paginate
+// --slurp` output the PR automation can parse (VAL-5083 era incident: an
+// older gh on the runner silently produced empty decisions).
+const ghMinMajor, ghMinMinor = 2, 47
+
+// doctorUnits are the systemd user units expected active wherever the VCTO
+// automation is installed; templates live in deploy/systemd/.
+var doctorUnits = []string{
+	"temper-conductor.timer",
+	"temper-pr-dispatch.path",
+	"temper-pr-review.path",
+	"temper-pr-watch.service",
+	"temper-pr-merge.timer",
+	"temper-pr-comment-fix.timer",
+	"temper-pr-fix.timer",
+	"temper-triage.timer",
+	"temper-worker-health.timer",
+}
+
+// doctorPolicyFiles are the policy files VCTO services read from the vcto
+// config directory.
+var doctorPolicyFiles = []string{
+	"workers.json",
+	"pr-review-policy.json",
+	"pr-merge.json",
+	"pr-fix.json",
+	"pr-comment-fix.json",
 }
 
 // errDoctorIncomplete ends the run with a non-zero exit once the JSON is on
@@ -64,7 +126,7 @@ type doctorGH struct {
 var errDoctorIncomplete = errors.New("doctor: fixes outstanding (see JSON above)")
 
 func doctorCmd(cfgPath *string) *cobra.Command {
-	var linearProfile string
+	var linearProfile, vctoDir string
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Report configuration, provider, connector, and tool readiness",
@@ -107,7 +169,23 @@ func doctorCmd(cfgPath *string) *cobra.Command {
 				rep.GH.Found = true
 				if out, err := exec.CommandContext(ctx, p, "--version").Output(); err == nil {
 					rep.GH.Version = firstLine(string(out))
+					rep.GH.TooOld = ghVersionTooOld(rep.GH.Version)
 				}
+			}
+
+			// VCTO automation surface: services, policies, worker inventory.
+			// Reported (and gated) only where VCTO is installed — a ledger or
+			// any policy file present — so plain agent use stays unaffected.
+			dir := vctoDir
+			if dir == "" {
+				if base, berr := os.UserConfigDir(); berr == nil {
+					dir = filepath.Join(base, "temper", "vcto")
+				}
+			}
+			rep.Policies = doctorPolicies(dir)
+			rep.Workers = summarizeDoctorWorkers(dir, time.Now())
+			if vctoInstalled(rep) {
+				rep.Services = doctorServices(ctx)
 			}
 
 			rep.Fixes = doctorFixes(status, rep)
@@ -125,7 +203,151 @@ func doctorCmd(cfgPath *string) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&linearProfile, "linear-profile", "work", "Linear MCP OAuth profile to report")
+	cmd.Flags().StringVar(&vctoDir, "vcto-dir", "", "VCTO config directory (default: <user-config>/temper/vcto)")
 	return cmd
+}
+
+// vctoInstalled reports whether the VCTO automation surface exists on this
+// host: a ledger file or any policy/inventory file under the vcto dir.
+func vctoInstalled(rep doctorReport) bool {
+	if rep.Ledger.Found || rep.Workers != nil {
+		return true
+	}
+	for _, p := range rep.Policies {
+		if p.Found {
+			return true
+		}
+	}
+	return false
+}
+
+// doctorPolicies stats and JSON-validates each known policy file. Missing
+// files are reported, not fatal; invalid JSON is a fix.
+func doctorPolicies(dir string) []doctorPolicy {
+	if dir == "" {
+		return nil
+	}
+	out := make([]doctorPolicy, 0, len(doctorPolicyFiles))
+	for _, name := range doctorPolicyFiles {
+		p := doctorPolicy{Name: name}
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			out = append(out, p)
+			continue
+		}
+		p.Found = true
+		var doc map[string]any
+		if jerr := json.Unmarshal(data, &doc); jerr != nil {
+			p.Error = jerr.Error()
+		} else {
+			p.Valid = true
+			if mc, ok := doc["max_concurrent"].(float64); ok {
+				p.MaxConcurrent = int(mc)
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// doctorWorkers reads the stored inventory (no probing) and counts workers
+// whose health observation is still inside its validity window.
+func summarizeDoctorWorkers(dir string, now time.Time) *doctorWorkers {
+	if dir == "" {
+		return nil
+	}
+	path := filepath.Join(dir, "workers.json")
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	w := &doctorWorkers{Path: path}
+	workers, err := vcto.ReadWorkerInventory(f)
+	if err != nil {
+		w.Error = err.Error()
+		return w
+	}
+	w.Count = len(workers)
+	for _, wk := range workers {
+		if wk.Health != "ready" || wk.ObservedAt.IsZero() || wk.ValidForSeconds <= 0 {
+			continue
+		}
+		if now.Before(wk.ObservedAt.Add(time.Duration(wk.ValidForSeconds) * time.Second)) {
+			w.Ready++
+		}
+	}
+	return w
+}
+
+// doctorServices queries each expected unit's ActiveState. Off Linux the
+// units cannot exist, so every entry reports "unsupported" and no fix is
+// raised for it.
+func doctorServices(ctx context.Context) []doctorService {
+	out := make([]doctorService, 0, len(doctorUnits))
+	for _, unit := range doctorUnits {
+		s := doctorService{Unit: unit, State: "unsupported"}
+		if runtime.GOOS == "linux" {
+			s.State = unitActiveState(ctx, unit)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func unitActiveState(ctx context.Context, unit string) string {
+	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", unit,
+		"--property=LoadState,ActiveState").Output()
+	if err != nil {
+		return "missing"
+	}
+	state := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "LoadState=not-found"):
+			return "missing"
+		case strings.HasPrefix(line, "ActiveState="):
+			state = strings.TrimPrefix(line, "ActiveState=")
+		}
+	}
+	if state == "" {
+		return "missing"
+	}
+	return state
+}
+
+// parseGHVersion extracts major/minor/patch from the first `gh version` line
+// ("gh version 2.108.0 (2026-01-01)"). ok is false when no dotted numeric
+// token is present.
+func parseGHVersion(first string) (major, minor, patch int, ok bool) {
+	for _, tok := range strings.Fields(first) {
+		parts := strings.Split(tok, ".")
+		if len(parts) < 2 {
+			continue
+		}
+		nums := make([]int, 3)
+		good := true
+		for i := 0; i < 3 && i < len(parts); i++ {
+			n, err := strconv.Atoi(strings.TrimRight(parts[i], "-+._abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+			if err != nil {
+				good = false
+				break
+			}
+			nums[i] = n
+		}
+		if good {
+			return nums[0], nums[1], nums[2], true
+		}
+	}
+	return 0, 0, 0, false
+}
+
+func ghVersionTooOld(first string) bool {
+	major, minor, _, ok := parseGHVersion(first)
+	if !ok {
+		return true
+	}
+	return major < ghMinMajor || (major == ghMinMajor && minor < ghMinMinor)
 }
 
 // doctorLinearEntry reports the Linear connector from its OAuth profile
@@ -196,6 +418,29 @@ func doctorFixes(status provider.Status, rep doctorReport) []string {
 	}
 	if !rep.GH.Found {
 		add("gh: install the GitHub CLI (every vcto write path shells out to it)")
+	} else if rep.GH.TooOld {
+		add("gh: " + rep.GH.Version + " is older than the required 2.47.0 (--paginate/--slurp parsing); upgrade gh")
+	}
+	for _, s := range rep.Services {
+		// Only missing/failed are fixes: inactive is normal for oneshot
+		// services between runs and transient for timers, so it is reported
+		// in the JSON but never fails doctor.
+		if s.State != "missing" && s.State != "failed" {
+			continue
+		}
+		add("service " + s.Unit + ": " + s.State + " — install/enable the unit from deploy/systemd (see docs/TRIAGE_SWEEP.md)")
+	}
+	for _, p := range rep.Policies {
+		if p.Found && !p.Valid {
+			add("policy " + p.Name + ": invalid JSON (" + p.Error + ")")
+		}
+	}
+	if rep.Workers != nil {
+		if rep.Workers.Error != "" {
+			add("workers: cannot read inventory (" + rep.Workers.Error + ")")
+		} else if rep.Workers.Count > 0 && rep.Workers.Ready == 0 {
+			add("workers: no ready worker inside its validity window — run: temper vcto workers health")
+		}
 	}
 	// Harnesses are cloud launchers, not local models — warn if none present, but don't fail doctor
 	harnesses := []string{"omp", "opencode", "cursor", "Muse", "codex"}
