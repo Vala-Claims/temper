@@ -1095,10 +1095,20 @@ samples, medium from 3, high at 8+ with no missing cost and no inconclusive
 runs). Only workers passing the mandatory inventory gates (identity, health,
 freshness) receive an advisory rank, each with an explanation; ineligible and
 unknown identities are listed with their gate failures. The report is
-advisory data only — `pr-score` performs no writes, and nothing in dispatch
-consumes it; it cannot override an operator's worker selection, switch models
-or bypass quotas. Runs without evidence-backed task types are excluded and
-noted rather than guessed at.
+advisory data only — `pr-score` performs no writes. Runs without
+evidence-backed task types are excluded and noted rather than guessed at.
+
+Dispatch may opt in to these rankings with `"prefer_ranked_workers": true`
+in the review policy (plus optional `"rank_min_samples"` and
+`"rank_window_hours"`, defaults 3 and 168). Preference applies **per task**
+(review jobs use review evidence; remediation evidence never steers them),
+only among workers that pass every existing eligibility gate (quota, health,
+pause, role, repo, model), and only when the worker's entry for that task is
+medium/high confidence over the minimum samples. Ordering is deterministic
+(rank, quota headroom, worker ID) and the decision checks record why the
+ranked worker was preferred. Any ranking-load failure fails open to the
+standard gated selection. Rankings are keyed by worker — a worker's bound
+model in the policy follows the selection; there is no separate model rank.
 
 #### Merged PR reconciliation
 

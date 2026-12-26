@@ -316,3 +316,31 @@ func TestPerformanceMergesLoad(t *testing.T) {
 		t.Fatalf("merges = %+v err=%v", merges, err)
 	}
 }
+
+func TestBuildRankPreferences(t *testing.T) {
+	report := PerformanceReport{Workers: []WorkerPerformance{
+		{Worker: "thin", Eligible: true, Rank: 1, Tasks: []TaskPerformance{{Task: "review", Samples: 2, Confidence: "medium"}}},
+		{Worker: "proven", Eligible: true, Rank: 2, Tasks: []TaskPerformance{
+			{Task: "review", Samples: 4, Confidence: "medium"},
+			{Task: "remediation", Samples: 9, Confidence: "high"},
+		}},
+		{Worker: "blocked", Eligible: false, Rank: 1, Tasks: []TaskPerformance{{Task: "review", Samples: 40, Confidence: "high"}}},
+		{Worker: "noisy", Eligible: true, Rank: 1, Tasks: []TaskPerformance{{Task: "review", Samples: 50, Confidence: "low"}}},
+		{Worker: "unranked", Eligible: true, Rank: 0, Tasks: []TaskPerformance{{Task: "review", Samples: 40, Confidence: "high"}}},
+	}}
+	prefs := buildRankPreferences(report, "review", 0)
+	if len(prefs) != 1 {
+		t.Fatalf("review prefs = %+v, want only proven", prefs)
+	}
+	got := prefs["proven"]
+	if got.Rank != 2 || got.Task != "review" || got.Confidence != "medium" || got.Samples != 4 {
+		t.Fatalf("proven review preference = %+v", got)
+	}
+	// Remediation evidence must not steer review jobs, and vice versa.
+	if got := buildRankPreferences(report, "remediation", 0)["proven"]; got.Samples != 9 || got.Confidence != "high" {
+		t.Fatalf("proven remediation preference = %+v", got)
+	}
+	if prefs := buildRankPreferences(report, "review", 10); len(prefs) != 0 {
+		t.Fatalf("min-samples gate ignored: %+v", prefs)
+	}
+}
