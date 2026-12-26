@@ -628,6 +628,15 @@ gate, and resolves the review thread via GraphQL only after the pushed SHA is
 verified. Verification/push failures leave the thread unresolved; the command
 never posts a reply or code suggestion comment.
 
+Set `"wait_for_ci":true` (optional `"ci_timeout_minutes"`, default 10) to also
+gate resolution on CI: after the push, the controller polls the pushed head's
+check rollup and resolves the thread only when every check concludes
+successfully (skipped/neutral count as green). Red checks, a timeout, or the
+head moving past the pushed SHA leave the thread unresolved with report state
+`pushed_unresolved` and the CI outcome in the report's `ci` field. The keys are
+optional: policy files written before they existed still decode with the gate
+off.
+
 For unattended scanning, the policy may list approved `commenters` (for example
 `github-code-quality[bot]`) and use `"branches":["*"]` (the actual PR branch is
 still passed to the push gate, which rejects default and protected branches).
