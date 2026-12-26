@@ -600,18 +600,24 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 	// pass and a direct merge cannot skip the handoff permanently. Preview
 	// passes verify without writing (nil ledger); apply passes go through
 	// the handoff ledger-claim receipt machinery.
-	if o.Policy.LinearHandoff && o.Profile != "" && s.State == "OPEN" {
-		if issue := mergeBranchIssue(p.HeadRefName); issue != "" {
-			var lg *Ledger
-			if o.Apply {
-				lg = ledger
+	if o.Policy.LinearHandoff && o.Profile != "" && s.State == "OPEN" &&
+		p.IsCrossRepository != nil && !*p.IsCrossRepository {
+		// Only enrolled builder authors may trigger a Linear write; fork or
+		// untrusted-author PRs keep the manual handoff path (and the merge
+		// gate still blocks their merges while unlinked).
+		if _, trusted := o.Policy.Builders[strings.ToLower(p.Author.Login)]; trusted {
+			if issue := mergeBranchIssue(p.HeadRefName); issue != "" {
+				var lg *Ledger
+				if o.Apply {
+					lg = ledger
+				}
+				res, herr := dispatchHandoff(ctx, lg, o.Profile, issue, o.Policy.LinearTeam, o.Repo, o.Policy.LinearOwner, j.Number, j.Head, time.Time{}, o.Stderr)
+				if herr != nil {
+					d.State, d.Reason = "handoff_failed", herr.Error()
+					return nil
+				}
+				d.Issue, d.Handoff = issue, res.State
 			}
-			res, herr := dispatchHandoff(ctx, lg, o.Profile, issue, o.Policy.LinearTeam, o.Repo, o.Policy.LinearOwner, j.Number, j.Head, time.Time{}, o.Stderr)
-			if herr != nil {
-				d.State, d.Reason = "handoff_failed", herr.Error()
-				return nil
-			}
-			d.Issue, d.Handoff = issue, res.State
 		}
 	}
 	login := strings.ToLower(p.Author.Login)
