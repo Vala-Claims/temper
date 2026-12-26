@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type Manager struct {
@@ -149,6 +150,58 @@ func (m *Manager) Prune() (removed []string, freed int64, err error) {
 		}
 		removed = append(removed, o.Path)
 		freed += o.Bytes
+	}
+	return removed, freed, nil
+}
+
+// StalePrune removes every unregistered orphan dir (as Prune does) plus
+// registered worktrees idle since before cutoff whose runID the keep
+// callback does not protect. A nil keep protects nothing. Registered dirs
+// are removed with `git worktree remove --force` so the registration and the
+// directory go together. It returns the removed paths and bytes freed.
+func (m *Manager) StalePrune(cutoff time.Time, keep func(runID string) bool) (removed []string, freed int64, err error) {
+	removed, freed, err = m.Prune()
+	if err != nil {
+		return removed, freed, err
+	}
+	base := filepath.Join(m.DataDir, "worktrees")
+	entries, rerr := os.ReadDir(base)
+	if rerr != nil {
+		if os.IsNotExist(rerr) {
+			return removed, freed, nil
+		}
+		return removed, freed, rerr
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(base, entry.Name())
+		info, serr := os.Stat(path)
+		if serr != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		if keep != nil && keep(entry.Name()) {
+			continue
+		}
+		size, derr := dirSize(path)
+		if derr != nil {
+			return removed, freed, derr
+		}
+		if isGit(m.RepoRoot) {
+			_ = run(m.RepoRoot, "git", "worktree", "remove", "--force", path)
+		}
+		if rerr := os.RemoveAll(path); rerr != nil {
+			return removed, freed, rerr
+		}
+		if m.Worktree == path {
+			m.Worktree = ""
+		}
+		removed = append(removed, path)
+		freed += size
+	}
+	if isGit(m.RepoRoot) {
+		_ = run(m.RepoRoot, "git", "worktree", "prune")
 	}
 	return removed, freed, nil
 }

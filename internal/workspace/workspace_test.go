@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCheckpointRollback(t *testing.T) {
@@ -266,5 +267,63 @@ func TestPublishRemovePruneDiskUsage(t *testing.T) {
 	}
 	if err := m.RemoveWorktree("missing"); err != nil {
 		t.Fatalf("missing remove must be a no-op: %v", err)
+	}
+}
+
+func TestStalePrune(t *testing.T) {
+	src := t.TempDir()
+	initRepo(t, src)
+	gitRun(t, src, "git", "branch", "-M", "main")
+
+	m, err := New(src, filepath.Join(src, ".temper"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"old-free", "old-kept", "fresh"} {
+		if err := m.PrepareBranch(id, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-3 * time.Hour)
+	for _, id := range []string{"old-free", "old-kept"} {
+		dir := filepath.Join(src, ".temper", "worktrees", id)
+		if err := os.Chtimes(dir, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ghost := filepath.Join(src, ".temper", "worktrees", "ghost")
+	if err := os.MkdirAll(ghost, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ghost, "x.bin"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	keep := func(id string) bool { return id == "old-kept" }
+	removed, freed, err := m.StalePrune(time.Now().Add(-2*time.Hour), keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 2 || freed <= 0 {
+		t.Fatalf("removed %v freed %d, want the stale-free worktree and the orphan", removed, freed)
+	}
+	for _, gone := range []string{"old-free", "ghost"} {
+		if _, serr := os.Stat(filepath.Join(src, ".temper", "worktrees", gone)); !os.IsNotExist(serr) {
+			t.Fatalf("%s must be pruned", gone)
+		}
+	}
+	for _, kept := range []string{"old-kept", "fresh"} {
+		if _, serr := os.Stat(filepath.Join(src, ".temper", "worktrees", kept)); serr != nil {
+			t.Fatalf("%s must survive stale prune: %v", kept, serr)
+		}
+	}
+	listCmd := exec.Command("git", "worktree", "list")
+	listCmd.Dir = src
+	out, err := listCmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "old-free") {
+		t.Fatalf("pruned worktree still registered:\n%s", out)
 	}
 }
