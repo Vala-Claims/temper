@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -34,7 +35,31 @@ type PRCommentFixPolicy struct {
 
 func (p *PRCommentFixPolicy) UnmarshalJSON(data []byte) error {
 	var next PRCommentFixPolicy
-	if !reviewObject(data, map[string]any{
+	// wait_for_ci / ci_timeout_minutes are optional (older policy files lack
+	// them): reviewObject requires every mapped key, so decode the optionals
+	// tolerantly first, strip them, then run the strict required-key pass.
+	var probe map[string]json.RawMessage
+	if json.Unmarshal(data, &probe) != nil {
+		return fmt.Errorf("invalid PR comment fix policy")
+	}
+	optionals := map[string]any{
+		"wait_for_ci": &next.WaitForCI, "ci_timeout_minutes": &next.CITimeoutMinutes,
+	}
+	for key, target := range optionals {
+		raw, ok := probe[key]
+		if !ok {
+			continue
+		}
+		delete(probe, key)
+		if json.Unmarshal(raw, target) != nil {
+			return fmt.Errorf("invalid PR comment fix policy")
+		}
+	}
+	stripped, err := json.Marshal(probe)
+	if err != nil {
+		return fmt.Errorf("invalid PR comment fix policy")
+	}
+	if !reviewObject(stripped, map[string]any{
 		"repo": &next.Repo, "authors": &next.Authors, "branches": &next.Branches,
 		"allow_fix": &next.AllowFix, "allow_resolve": &next.AllowResolve,
 		"model": &next.Model, "spark_origin": &next.SparkOrigin,
@@ -55,6 +80,9 @@ func (p PRCommentFixPolicy) validate() error {
 	}
 	if !strings.HasPrefix(p.Model, "spark/") || len(p.Model) <= len("spark/") {
 		return fmt.Errorf("require an explicit spark/MODEL")
+	}
+	if p.CITimeoutMinutes < 0 || p.CITimeoutMinutes > 60 {
+		return fmt.Errorf("ci_timeout_minutes must be between 0 and 60")
 	}
 	if !strings.HasPrefix(p.SparkOrigin, "https://") {
 		return fmt.Errorf("require an HTTPS spark_origin")
@@ -197,6 +225,117 @@ func addEyesReactionWith(ctx context.Context, commentID string, run ghRunner) er
 	return nil
 }
 
+// prCheckPollInterval bounds how often the comment-fix CI gate re-reads the
+// pushed head's check rollup. A var so tests can shrink it.
+var prCheckPollInterval = 20 * time.Second
+
+const defaultCITimeout = 10 * time.Minute
+
+// headCheck is one statusCheckRollup entry: a CheckRun carries Status +
+// Conclusion, a StatusContext carries State.
+type headCheck struct {
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	State      string `json:"state"`
+}
+
+// CI outcomes for a pushed head.
+const (
+	ciGreen     = "green"
+	ciRed       = "red"
+	ciPending   = "pending"
+	ciHeadMoved = "head_moved"
+	ciTimeout   = "timeout"
+)
+
+// assessHeadChecks folds one rollup snapshot into a CI outcome for the
+// wanted head SHA. An empty rollup is pending (checks may not have
+// registered yet). Failure conclusions are terminal: they return red
+// immediately without waiting for sibling checks.
+func assessHeadChecks(head, want string, checks []headCheck) string {
+	if want != "" && !strings.EqualFold(head, want) {
+		return ciHeadMoved
+	}
+	if len(checks) == 0 {
+		return ciPending
+	}
+	pending := false
+	for _, c := range checks {
+		switch {
+		case c.Conclusion != "":
+			switch c.Conclusion {
+			case "SUCCESS", "SKIPPED", "NEUTRAL":
+			case "FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE":
+				return ciRed
+			default:
+				pending = true
+			}
+		case c.State != "":
+			switch c.State {
+			case "SUCCESS":
+			case "FAILURE", "ERROR":
+				return ciRed
+			default: // PENDING, EXPECTED
+				pending = true
+			}
+		default: // CheckRun without a conclusion yet: QUEUED, IN_PROGRESS, ...
+			pending = true
+		}
+	}
+	if pending {
+		return ciPending
+	}
+	return ciGreen
+}
+
+// fetchHeadCheckRollup reads the PR head SHA and its check rollup. A var so
+// tests can stub the GitHub read.
+var fetchHeadCheckRollup = func(ctx context.Context, repo string, pr int) (string, []headCheck, error) {
+	out, _, err := runBoundedGh(ctx, 128*1024, "pr", "view", fmt.Sprintf("%d", pr), "-R", repo,
+		"--json", "headRefOid,statusCheckRollup")
+	if err != nil {
+		return "", nil, err
+	}
+	var payload struct {
+		HeadRefOID        string      `json:"headRefOid"`
+		StatusCheckRollup []headCheck `json:"statusCheckRollup"`
+	}
+	if jerr := json.Unmarshal([]byte(out), &payload); jerr != nil {
+		return "", nil, jerr
+	}
+	return payload.HeadRefOID, payload.StatusCheckRollup, nil
+}
+
+// waitForHeadChecks polls until the wanted head's checks conclude, the head
+// moves, ctx ends, or the timeout elapses. Fetch errors are retried until
+// the deadline; the last error is reported with a timeout outcome.
+func waitForHeadChecks(ctx context.Context, repo string, pr int, wantSHA string, timeout time.Duration) (string, error) {
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		head, checks, err := fetchHeadCheckRollup(ctx, repo, pr)
+		if err != nil {
+			lastErr = err
+		} else {
+			lastErr = nil
+			switch outcome := assessHeadChecks(head, wantSHA, checks); outcome {
+			case ciGreen, ciRed, ciHeadMoved:
+				return outcome, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return ciTimeout, lastErr
+		}
+		timer := time.NewTimer(prCheckPollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ciTimeout, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 func resolveReviewThreadWith(ctx context.Context, threadID string, run ghRunner) error {
 	if threadID == "" || !commentNodeIDPattern.MatchString(threadID) {
 		return fmt.Errorf("invalid review thread id")
@@ -244,6 +383,7 @@ type PRCommentFixReport struct {
 	State     string `json:"state"`
 	Reacted   bool   `json:"reacted,omitempty"`
 	PushedSHA string `json:"pushed_sha,omitempty"`
+	CI        string `json:"ci,omitempty"`
 	Resolved  bool   `json:"resolved,omitempty"`
 	Error     string `json:"error,omitempty"`
 }
@@ -419,6 +559,18 @@ func FixReviewComment(ctx context.Context, o PRCommentFixOptions) (PRCommentFixR
 	}
 	report.PushedSHA = pushed.PushedSHA
 	if p.AllowResolve {
+		if p.WaitForCI {
+			timeout := defaultCITimeout
+			if p.CITimeoutMinutes > 0 {
+				timeout = time.Duration(p.CITimeoutMinutes) * time.Minute
+			}
+			outcome, werr := waitForHeadChecks(ctx, o.Repo, o.PR, pushed.PushedSHA, timeout)
+			report.CI = outcome
+			if werr != nil || outcome != ciGreen {
+				report.State, report.Error = "pushed_unresolved", fmt.Sprintf("CI gate: %s on pushed head %s: %v", outcome, pushed.PushedSHA, werr)
+				return report, fmt.Errorf("CI gate %s on %s: %w", outcome, pushed.PushedSHA, werr)
+			}
+		}
 		if err := resolveReviewThreadWith(ctx, thread.ID, defaultGHRunner); err != nil {
 			report.State, report.Error = "pushed_unresolved", err.Error()
 			return report, err
