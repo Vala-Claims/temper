@@ -134,7 +134,14 @@ func handoffPRToLinear(ctx context.Context, ledger *Ledger, caller linearToolCal
 	if ledger == nil {
 		return out, nil
 	}
-	if expected.IsZero() || !row.UpdatedAt.Equal(expected) {
+	// A zero expected revision pins the just-read row (single-call automation
+	// consumers); the preflight re-read below still guards against changes
+	// between this read and the write. The CLI two-step flow always passes
+	// the preview's revision explicitly.
+	if expected.IsZero() {
+		expected = row.UpdatedAt
+	}
+	if !row.UpdatedAt.Equal(expected) {
 		return out, fmt.Errorf("issue revision differs from the preview; rerun without --apply")
 	}
 	scope, err := Enroll([]string{repo}, []string{team})

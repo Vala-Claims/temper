@@ -20,6 +20,14 @@ type PRMergePolicy struct {
 	AllowMerge                bool     `json:"allow_merge"`
 	AllowAdminOverride        bool     `json:"allow_admin_override,omitempty"`
 	AllowStaleReviewDismissal bool     `json:"allow_stale_review_dismissal,omitempty"`
+	// LinearHandoff makes the gate require (read-only) that the branch's
+	// linked Linear issue is already handed off: In Review with this PR
+	// attached. The handoff write itself happens in the dispatch consumer,
+	// never under the merge lock. Pins are required when enabled.
+	LinearHandoff bool   `json:"linear_handoff,omitempty"`
+	LinearProfile string `json:"linear_profile,omitempty"`
+	LinearTeam    string `json:"linear_team,omitempty"`
+	LinearOwner   string `json:"linear_owner,omitempty"`
 }
 
 func (p *PRMergePolicy) UnmarshalJSON(data []byte) error {
@@ -57,6 +65,22 @@ func (p *PRMergePolicy) UnmarshalJSON(data []byte) error {
 			}
 		case "allow_stale_review_dismissal":
 			if dec.Decode(&next.AllowStaleReviewDismissal) != nil {
+				return bad
+			}
+		case "linear_handoff":
+			if dec.Decode(&next.LinearHandoff) != nil {
+				return bad
+			}
+		case "linear_profile":
+			if dec.Decode(&next.LinearProfile) != nil {
+				return bad
+			}
+		case "linear_team":
+			if dec.Decode(&next.LinearTeam) != nil {
+				return bad
+			}
+		case "linear_owner":
+			if dec.Decode(&next.LinearOwner) != nil {
 				return bad
 			}
 		default:
@@ -178,6 +202,7 @@ type PRMergeReport struct {
 	AdminOverride         bool     `json:"admin_override,omitempty"`
 	StaleChangesRequested []string `json:"stale_changes_requested,omitempty"`
 	StaleReviewsDismissed []string `json:"stale_reviews_dismissed,omitempty"`
+	LinearHandoff         string   `json:"linear_handoff,omitempty"`
 	State                 string   `json:"state"`
 	MergeCommit           string   `json:"merge_commit,omitempty"`
 	Error                 string   `json:"error,omitempty"`
@@ -238,6 +263,44 @@ func dismissStaleReviews(ctx context.Context, ids []string, message string, run 
 // composing the existing GitHub review gate with an opt-in repository policy,
 // controller-admitted independent review evidence, an unpaused ledger and an
 // exact head SHA. It never bypasses branch protection and offers no override.
+// checkLinearHandoffLink is the merge gate's read-only handoff verification:
+// the branch must uniquely link a Linear issue that is In Review, owned by
+// the pinned assignee on the pinned team, with this PR attached. It performs
+// no Linear writes — the dispatch consumer owns the handoff write — so a
+// Linear outage fails closed here without any partial state. A var so gate
+// tests can stub the Linear read.
+var checkLinearHandoffLink = func(ctx context.Context, p PRMergePolicy, repo string, pr int, branch string) (string, bool, error) {
+	issue := mergeBranchIssue(branch)
+	if issue == "" {
+		return "", false, nil
+	}
+	transport, err := linearMCPTransport(ctx, p.LinearProfile, io.Discard)
+	if err != nil {
+		return issue, false, err
+	}
+	session, err := openLinearMCPSession(ctx, transport)
+	if err != nil {
+		return issue, false, err
+	}
+	defer session.Close()
+	var row handoffIssue
+	if err := readTriageTool(ctx, session, "get_issue", map[string]any{"id": issue,
+		"fields": []string{"id", "uuid", "teamId", "status", "statusType", "assigneeId", "updatedAt", "archivedAt", "attachments"}}, &row); err != nil {
+		return issue, false, err
+	}
+	url := fmt.Sprintf("https://github.com/%s/pull/%d", repo, pr)
+	linked := false
+	for _, a := range row.Attachments {
+		if strings.EqualFold(a.URL, url) {
+			linked = true
+		}
+	}
+	ok := row.ID == issue && row.TeamID == p.LinearTeam && row.AssigneeID == p.LinearOwner &&
+		row.ArchivedAt.IsZero() && row.StatusType == "started" &&
+		strings.EqualFold(row.Status, "In Review") && linked
+	return issue, ok, nil
+}
+
 func GateProtectedMerge(ctx context.Context, o PRMergeOptions) (PRMergeReport, error) {
 	run := func(ctx context.Context, args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, "gh", args...).Output()
@@ -330,6 +393,21 @@ func (pass *mergePass) gate(ctx context.Context, o PRMergeOptions, run ghRunner)
 	if pauseReason != "" {
 		blockers = append(blockers, "repository paused: "+pauseReason)
 	}
+	handoffState := ""
+	if p.LinearHandoff {
+		if p.LinearProfile == "" || p.LinearTeam == "" || p.LinearOwner == "" {
+			return out, fmt.Errorf("linear_handoff requires linear_profile, linear_team and linear_owner in the merge policy")
+		}
+		issue, linked, lerr := checkLinearHandoffLink(ctx, p, o.Repo, o.PR, gate.HeadRefName)
+		switch {
+		case lerr != nil:
+			blockers = append(blockers, "linear handoff: verification failed: "+lerr.Error())
+		case !linked:
+			blockers = append(blockers, "linear handoff: linked issue is not In Review with this PR attached (dispatch handoff pending)")
+		default:
+			handoffState = "linked:" + issue
+		}
+	}
 	slices.Sort(blockers)
 	ready := gate.Ready && len(blockers) == 0
 	if override && len(blockers) == 0 {
@@ -339,6 +417,7 @@ func (pass *mergePass) gate(ctx context.Context, o PRMergeOptions, run ghRunner)
 		Ready: ready, NeedsReview: gate.NeedsReview,
 		Approvals: gate.Approvals, Blockers: blockers, IndependentReview: evidence,
 		Reviewer: reviewer, Paused: pauseReason, AdminOverride: override,
+		LinearHandoff:         handoffState,
 		StaleChangesRequested: staleChanges, StaleReviewsDismissed: staleDismissed}
 	key := mergeKey
 	if receipt, found, err := noticeOutcome(ctx, l, scope, key); err != nil {

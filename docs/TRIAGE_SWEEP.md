@@ -1104,6 +1104,35 @@ noted rather than guessed at.
 
 For a `reconcile` job, the dispatcher verifies the PR is merged and fetches a bounded read-only evidence summary (`gh pr view`): head SHA, base/head refs, merge commit, mergedBy/at, review decision and check rollup. It resolves an issue only from an unambiguous `VAL-<n>` reference in the branch name; multiple or missing references become explicit blockers. It reads the linked Linear issue with `get_issue` and reports `already_completed`, `canceled_review_required`, `needs_acceptance`, `unknown_workflow_state`, `linear_profile_required` or `no_unique_branch_issue` plus a reason and missing-evidence list. Decisions include the `evidence` object; no Linear mutation is performed, no merged PR is marked Done from a merge alone, and `reconcile` remains read-only and preview-only on runner.
 
+#### Linear handoff and auto-close chain (opt-in, default off)
+
+Three opt-in policy keys link the PR lifecycle to Linear without any Linear
+write under the merge lock:
+
+1. **Handoff write (dispatch consumer).** With `"linear_handoff": true` plus
+   `"linear_team"`/`"linear_owner"` pins in the review policy, each dispatch
+   pass links an open PR whose branch uniquely names a Linear issue: the
+   issue moves to In Review with the PR attached, through the existing
+   ledger-claim receipt machinery (preview passes verify read-only; failures
+   surface as `handoff_failed` decisions and skip the job).
+2. **Gate verification (read-only).** With `"linear_handoff": true` plus
+   `"linear_profile"`/`"linear_team"`/`"linear_owner"` pins in the merge
+   policy, `pr-merge` requires the linked issue to already be In Review with
+   this PR attached; otherwise the merge is blocked before any write. The
+   gate performs no Linear mutation — a Linear outage fails closed.
+3. **Auto-close (reconcile consumer).** With `"linear_auto_close": true` in
+   the review policy (which also authorizes the `reconcile` route for apply
+   passes), a merged PR with complete evidence — merged, exact head, approved
+   review, safe checks — closes its In Review issue through the manual
+   closure sequence: ledger claim, evidence comment (merge evidence, not the
+   acceptance bundle), revision re-check, Done transition, read-back verify.
+   Issues that never handed off stay `needs_acceptance` with no write.
+
+Rollout: enable on one repository, watch dispatch decisions (`handoff`,
+`handoff_failed`, `closed`) for several passes, confirm issue assignees match
+the owner pin (an owner pin blocks handoffs for issues assigned elsewhere),
+then enable the merge-gate key.
+
 The review consumer uses a 45-minute CLI apply timeout and a 50-minute systemd
 `TimeoutStartSec` so the CLI has a grace window to finalize a timed-out worker.
 When a foreground PR run fails because its context deadline/cancellation expires,

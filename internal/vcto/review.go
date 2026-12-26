@@ -15,10 +15,10 @@ import (
 var gitHubHead = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 type reviewPR struct {
-	Number                                                                      int
-	HeadRefOid, BaseRefName, State, MergeStateStatus, ReviewDecision, Mergeable string
-	IsDraft                                                                     bool
-	Author                                                                      struct{ Login string }
+	Number                                                                                   int
+	HeadRefOid, HeadRefName, BaseRefName, State, MergeStateStatus, ReviewDecision, Mergeable string
+	IsDraft                                                                                  bool
+	Author                                                                                   struct{ Login string }
 }
 
 type githubReview struct {
@@ -38,6 +38,7 @@ type ReviewGate struct {
 	Repo                    string   `json:"repo"`
 	Number                  int      `json:"number"`
 	Head                    string   `json:"head"`
+	HeadRefName             string   `json:"head_ref_name,omitempty"`
 	Base                    string   `json:"base"`
 	Ready                   bool     `json:"ready"`
 	NeedsReview             bool     `json:"needs_review"`
@@ -80,7 +81,7 @@ func inspectReviewGate(ctx context.Context, repo string, number int, bots []stri
 	agentCommit := false
 	read := func() (reviewPR, error) {
 		var p reviewPR
-		raw, err := run(ctx, "pr", "view", strconv.Itoa(number), "-R", "github.com/"+repo, "--json", "number,headRefOid,baseRefName,state,mergeStateStatus,reviewDecision,mergeable,isDraft,author,commits")
+		raw, err := run(ctx, "pr", "view", strconv.Itoa(number), "-R", "github.com/"+repo, "--json", "number,headRefOid,headRefName,baseRefName,state,mergeStateStatus,reviewDecision,mergeable,isDraft,author,commits")
 		if err != nil {
 			return p, fmt.Errorf("read pull request: %w", err)
 		}
@@ -105,7 +106,7 @@ func inspectReviewGate(ctx context.Context, repo string, number int, bots []stri
 	if err != nil {
 		return ReviewGate{}, err
 	}
-	result := ReviewGate{Repo: repo, Number: number, Head: p.HeadRefOid, Base: p.BaseRefName, Approvals: []string{}, Blockers: []string{}}
+	result := ReviewGate{Repo: repo, Number: number, Head: p.HeadRefOid, HeadRefName: p.HeadRefName, Base: p.BaseRefName, Approvals: []string{}, Blockers: []string{}}
 	if p.State != "OPEN" || p.IsDraft {
 		result.Blockers = append(result.Blockers, "pull request is not open and ready for review")
 		return result, nil

@@ -488,3 +488,93 @@ func TestStaleDeployDoesNotBlockMerge(t *testing.T) {
 		})
 	}
 }
+
+// TestPRMergeGateLinearHandoff verifies the read-only gate check: with
+// linear_handoff enabled the merge is blocked until the linked issue is
+// handed off (In Review + PR attached, verified by the stubbed Linear read),
+// and missing policy pins are a hard configuration error. No Linear write
+// happens in the gate either way.
+func TestPRMergeGateLinearHandoff(t *testing.T) {
+	dir := t.TempDir()
+	head := strings.Repeat("a", 40)
+	mergeSHA := strings.Repeat("e", 40)
+	mergeCalls := 0
+	run := func(ctx context.Context, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case args[0] == "run" && args[1] == "list":
+			return []byte("[]"), nil
+		case args[0] == "pr" && args[1] == "view" && strings.Contains(joined, "mergeCommit"):
+			return []byte(`{"number":3,"state":"MERGED","headRefOid":"` + head + `","mergedAt":"2026-12-19T00:00:00Z","mergeCommit":{"oid":"` + mergeSHA + `"}}`), nil
+		case args[0] == "pr" && args[1] == "view":
+			return []byte(fmt.Sprintf(`{"number":3,"headRefOid":%q,"headRefName":"feat/val-42","baseRefName":"main","state":"OPEN","mergeStateStatus":"CLEAN","reviewDecision":"APPROVED","mergeable":"MERGEABLE","isDraft":false,"author":{"login":"dev"}}`, head)), nil
+		case args[0] == "pr" && args[1] == "checks":
+			return []byte(`[{"name":"ci","bucket":"pass","state":"SUCCESS","workflow":"ci.yml"}]`), nil
+		case args[0] == "pr" && args[1] == "merge":
+			mergeCalls++
+			return []byte("merged"), nil
+		case args[0] == "api":
+			return []byte(`[[{"id":1,"commit_id":"` + head + `","state":"APPROVED","author_association":"MEMBER","submitted_at":"2026-12-19T00:00:00Z","user":{"login":"kyle","type":"User"}}]]`), nil
+		}
+		return nil, fmt.Errorf("unexpected gh call: %v", args)
+	}
+	db := filepath.Join(dir, "ledger.db")
+	l, err := OpenLedger(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := reviewReport{reviewIdentity{Version: 1, Repo: "demo/api", PR: 3, Head: head, RunID: "run-handoff"}, "no_findings", nil}
+	path := filepath.Join(dir, "report.json")
+	data, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.admitReview(context.Background(), report, path, "base-sha-00000000000000000000000000000000000000", "dev", "independent"); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+
+	origCheck := checkLinearHandoffLink
+	defer func() { checkLinearHandoffLink = origCheck }()
+	linked := false
+	checkLinearHandoffLink = func(_ context.Context, _ PRMergePolicy, _ string, _ int, branch string) (string, bool, error) {
+		if branch != "feat/val-42" {
+			t.Fatalf("gate branch = %q, want feat/val-42", branch)
+		}
+		return "VAL-42", linked, nil
+	}
+
+	basePolicy := PRMergePolicy{Repo: "demo/api", Branches: []string{"main"}, AllowMerge: true,
+		LinearHandoff: true, LinearProfile: "vala", LinearTeam: "team-1", LinearOwner: "owner-1"}
+	opts := func(p PRMergePolicy) PRMergeOptions {
+		return PRMergeOptions{Repo: "demo/api", PR: 3, Head: head, DB: db, Policy: p, Apply: true}
+	}
+
+	// Unlinked: blocked before any merge write.
+	if _, err := gateProtectedMerge(context.Background(), opts(basePolicy), run); err == nil || !strings.Contains(err.Error(), "linear handoff") {
+		t.Fatalf("unlinked handoff must block merge, got %v", err)
+	}
+	if mergeCalls != 0 {
+		t.Fatalf("blocked merge attempted the write")
+	}
+
+	// Missing pins: configuration error, also before any write.
+	badPins := basePolicy
+	badPins.LinearOwner = ""
+	if _, err := gateProtectedMerge(context.Background(), opts(badPins), run); err == nil || !strings.Contains(err.Error(), "linear_handoff requires") {
+		t.Fatalf("missing pins must error, got %v", err)
+	}
+	if mergeCalls != 0 {
+		t.Fatalf("pin error attempted the write")
+	}
+
+	// Linked: merge proceeds and the report records the handoff.
+	linked = true
+	merged, err := gateProtectedMerge(context.Background(), opts(basePolicy), run)
+	if err != nil || merged.State != "merged" || merged.LinearHandoff != "linked:VAL-42" || mergeCalls != 1 {
+		t.Fatalf("linked handoff: %+v %v calls=%d", merged, err, mergeCalls)
+	}
+}

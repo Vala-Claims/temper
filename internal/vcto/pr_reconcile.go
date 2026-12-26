@@ -7,6 +7,10 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const maxReconcileEvidence = 8
@@ -157,6 +161,91 @@ func reconcileMergeEvidence(ctx context.Context, profile, id string, ev prMergeE
 		return "needs_acceptance", reason + "; missing: " + strings.Join(ev.Missing, ", "), nil
 	}
 	return status, reason, nil
+}
+
+// dispatchHandoff is the dispatch consumer's handoff seam (a var so dispatch
+// tests can stub the Linear write).
+var dispatchHandoff = HandoffPR
+
+// autoCloseMergedIssue is the post-merge acceptance consumer: with complete
+// merge evidence (caller guarantees no missing evidence and safe checks) it
+// closes the linked issue only through the same verified sequence as the
+// manual closure command — ledger claim receipt, evidence comment posted
+// and read back, revision re-check, Done transition, read-back verify,
+// journal finish. The issue must already be In Review (the pre-merge
+// handoff); anything else is reported needs_acceptance without writing.
+func autoCloseMergedIssue(ctx context.Context, o PRDispatchOptions, ledger *Ledger, ev prMergeEvidence, issue string) (string, string, error) {
+	transport, err := linearMCPTransport(ctx, o.Profile, io.Discard)
+	if err != nil {
+		return "close_unverified", "", err
+	}
+	session, err := openLinearMCPSession(ctx, transport)
+	if err != nil {
+		return "close_unverified", "", err
+	}
+	defer session.Close()
+	return closeMergedIssue(ctx, session, ledger, o.Repo, ev, issue)
+}
+
+func closeMergedIssue(ctx context.Context, caller linearToolCaller, ledger *Ledger, repo string, ev prMergeEvidence, issue string) (string, string, error) {
+	row, err := readClosureIssue(ctx, caller, issue)
+	if err != nil {
+		return "close_unverified", "", err
+	}
+	if row.ID != issue {
+		return "close_unverified", "", fmt.Errorf("unverified linked Linear issue")
+	}
+	if row.StatusType == "completed" {
+		return "already_completed", "issue already completed", nil
+	}
+	if row.StatusType != "started" || !strings.EqualFold(row.Status, "In Review") || !row.ArchivedAt.IsZero() {
+		return "needs_acceptance", "issue is not In Review; auto-close requires the pre-merge handoff first", nil
+	}
+	if uid, perr := uuid.Parse(row.UUID); perr != nil || uid.String() != row.UUID {
+		return "close_unverified", "", fmt.Errorf("Linear did not return a stable issue UUID")
+	}
+	done, err := findUniqueDoneStatus(ctx, caller, row.TeamID)
+	if err != nil {
+		return "close_unverified", "", err
+	}
+	if done == "" {
+		return "needs_acceptance", "no unique Done status for the issue team", nil
+	}
+	scope, err := Enroll([]string{repo}, []string{row.TeamID})
+	if err != nil {
+		return "close_unverified", "", err
+	}
+	if ledger == nil {
+		return "close_unverified", "", fmt.Errorf("a shared ledger is required for auto-close")
+	}
+	key := "closure:" + row.UUID + ":" + row.UpdatedAt.UTC().Format(time.RFC3339Nano)
+	claimed, err := ledger.ClaimAction(ctx, scope, key, "linear", time.Now().Add(time.Minute))
+	if err != nil {
+		return "close_unverified", "", err
+	}
+	if !claimed {
+		return "needs_acceptance", "closure already attempted for this issue revision; inspect Linear and the ledger", nil
+	}
+	marker := evidenceCommentMarker(row.UUID, row.UpdatedAt) + fmt.Sprintf(":%s#%d:%s", repo, ev.Number, ev.MergeSHA)
+	body := fmt.Sprintf("**Temper VCTO closed this issue after merge verification**\n\nPR: https://github.com/%s/pull/%d\nMerge commit: %s\nMerged at: %s by %s\nReview decision: %s\nChecks: %s\n\nClosure record: %s\n",
+		repo, ev.Number, ev.MergeSHA, ev.MergedAt, ev.MergedBy, ev.ReviewDecision, strings.Join(ev.Checks, ", "), marker)
+	if err := postEvidenceComment(ctx, caller, row.UUID, marker, body); err != nil {
+		return "close_unverified", "evidence comment not posted and verified; issue left In Review, journal claim retained", err
+	}
+	current, err := readClosureIssue(ctx, caller, row.UUID)
+	if err != nil || !current.sameRevision(row) || !current.sameTarget(row) {
+		return "close_unverified", "issue revision changed during auto-close; Done not submitted, journal claim retained", fmt.Errorf("issue revision could not be confirmed")
+	}
+	_, _ = caller.CallTool(ctx, &mcp.CallToolParams{Name: "save_issue", Arguments: map[string]any{"id": row.UUID, "state": done}})
+	got, err := readClosureIssue(ctx, caller, row.UUID)
+	if err != nil || got.UUID != row.UUID || got.StatusType != "completed" || !got.sameTarget(row) || !strings.EqualFold(got.Status, "Done") {
+		return "close_unverified", "Linear closure could not be verified; journal claim retained", fmt.Errorf("Linear closure could not be verified")
+	}
+	ok, err := ledger.FinishAction(ctx, scope, key, "linear", "closed:"+got.Status)
+	if err != nil || !ok {
+		return "close_unverified", "Linear closure verified but the journal could not record verification; inspect before retrying", fmt.Errorf("could not record closure verification")
+	}
+	return "closed", fmt.Sprintf("closed after verified merge %s#%d (%s)", repo, ev.Number, ev.MergeSHA), nil
 }
 
 func mergeStatusDetailed(ctx context.Context, caller linearToolCaller, id string) (string, error) {
