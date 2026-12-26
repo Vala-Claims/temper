@@ -45,3 +45,23 @@ func TestPRIsolationGate(t *testing.T) {
 		}
 	}
 }
+
+func TestPRIsolationDeadlinePropagates(t *testing.T) {
+	probe := func(context.Context, string, string) (prWorker, error) {
+		return func(context.Context, string, string, prsandbox.Job) error {
+			return context.DeadlineExceeded
+		}, nil
+	}
+	pr := prExecution{job: prsandbox.Job{Action: "remediate"}, probe: probe}
+	run, err := pr.resolve(t.Context(), WorkerStatus{Agent: "omp", Provider: "spark"}, "spark/fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = run(t.Context(), t.TempDir(), "spark/fixture", "test")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline: got %v, want context.DeadlineExceeded", err)
+	}
+	if errors.Is(err, errIsolatedWorker) {
+		t.Fatal("deadline must not collapse into errIsolatedWorker")
+	}
+}

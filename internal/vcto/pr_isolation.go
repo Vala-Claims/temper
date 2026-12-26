@@ -65,6 +65,13 @@ func (p *prExecution) resolve(ctx context.Context, worker WorkerStatus, model st
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				// The host-side run deadline fired and the sandboxed process
+				// was reaped: propagate distinctly so the caller records a
+				// timeout (and releases capacity) instead of a generic
+				// isolated failure.
+				return err
+			}
 			// Intake runs only after the process has finished. Reject unsafe
 			// review output without rewriting a successful process outcome.
 			if p.identity != nil && errors.Is(err, prsandbox.ErrReportRejected) {

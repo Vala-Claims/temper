@@ -242,3 +242,59 @@ data: [DONE]
 		t.Logf("real OMP returned fixture report through broker (%d total calls)", calls.Load())
 	}
 }
+
+// The host-side deadline must kill a wedged worker even when the caller
+// context has no deadline and the worker ignores its own --max-time: the
+// fake "timeout" worker sleeps a minute, far past the shrunken bound.
+func TestLinuxWorkerRunDeadline(t *testing.T) {
+	if os.Getenv("TEMPER_TEST_BWRAP") != "1" {
+		t.Skip("set TEMPER_TEST_BWRAP=1 on a non-root Linux host with Bubblewrap")
+	}
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer up.Close()
+	dir := t.TempDir()
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "source"), []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "pr-comments.json"), []byte(`{"schema_version":1,"comments":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "host-addr"), []byte(up.Listener.Addr().String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(self, filepath.Join(dir, "omp")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	r, err := Probe(ctx, up.URL, "spark/fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bin := os.Getenv("TEMPER_TEST_BINARY"); bin != "" {
+		r.self = bin
+	}
+	r.transport = up.Client().Transport.(*http.Transport).Clone()
+	restore := workerRunTimeout
+	workerRunTimeout = 1500 * time.Millisecond
+	defer func() { workerRunTimeout = restore }()
+	start := time.Now()
+	if err := r.Run(ctx, work, "timeout", Job{Action: "classify"}); err != context.DeadlineExceeded {
+		t.Fatal("wedged worker was not bounded by the host deadline", err)
+	}
+	if elapsed := time.Since(start); elapsed > 15*time.Second {
+		t.Fatalf("deadline took %v to reap the wedged worker", elapsed)
+	}
+}
