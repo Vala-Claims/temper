@@ -26,11 +26,15 @@ type PRCommentFixPolicy struct {
 	Branches     []string `json:"branches"`
 	AllowFix     bool     `json:"allow_fix"`
 	AllowResolve bool     `json:"allow_resolve"`
-	Model        string   `json:"model"`
-	SparkOrigin  string   `json:"spark_origin"`
-	Verify       string   `json:"verify"`
-	Worker       string   `json:"worker"`
-	Commenters   []string `json:"commenters"`
+	// WaitForCI gates thread resolution on the pushed head's checks going
+	// green; CITimeoutMinutes bounds the wait (0 = 10m default).
+	WaitForCI        bool     `json:"wait_for_ci"`
+	CITimeoutMinutes int      `json:"ci_timeout_minutes"`
+	Model            string   `json:"model"`
+	SparkOrigin      string   `json:"spark_origin"`
+	Verify           string   `json:"verify"`
+	Worker           string   `json:"worker"`
+	Commenters       []string `json:"commenters"`
 }
 
 func (p *PRCommentFixPolicy) UnmarshalJSON(data []byte) error {

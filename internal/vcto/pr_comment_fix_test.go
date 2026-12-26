@@ -158,3 +158,145 @@ func TestCommentFixAllowlists(t *testing.T) {
 		t.Fatal("commenter allowlist mismatch")
 	}
 }
+
+func TestAssessHeadChecks(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	for _, tc := range []struct {
+		name   string
+		head   string
+		checks []headCheck
+		want   string
+	}{
+		{"all success", sha, []headCheck{{Conclusion: "SUCCESS"}, {State: "SUCCESS"}}, ciGreen},
+		{"skipped and neutral pass", sha, []headCheck{{Conclusion: "SKIPPED"}, {Conclusion: "NEUTRAL"}}, ciGreen},
+		{"one failure is red", sha, []headCheck{{Conclusion: "SUCCESS"}, {Conclusion: "FAILURE"}}, ciRed},
+		{"statuscontext error is red", sha, []headCheck{{State: "ERROR"}}, ciRed},
+		{"timed out is red", sha, []headCheck{{Conclusion: "TIMED_OUT"}}, ciRed},
+		{"in progress is pending", sha, []headCheck{{Status: "IN_PROGRESS"}, {Conclusion: "SUCCESS"}}, ciPending},
+		{"queued checkrun is pending", sha, []headCheck{{Status: "QUEUED"}}, ciPending},
+		{"pending context is pending", sha, []headCheck{{State: "PENDING"}}, ciPending},
+		{"empty rollup is pending", sha, nil, ciPending},
+		{"head moved", strings.Repeat("b", 40), []headCheck{{Conclusion: "SUCCESS"}}, ciHeadMoved},
+		{"head match is case-insensitive", strings.ToUpper(sha), []headCheck{{Conclusion: "SUCCESS"}}, ciGreen},
+	} {
+		if got := assessHeadChecks(tc.head, sha, tc.checks); got != tc.want {
+			t.Fatalf("%s: assessHeadChecks = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestWaitForHeadChecks(t *testing.T) {
+	origFetch, origPoll := fetchHeadCheckRollup, prCheckPollInterval
+	defer func() { fetchHeadCheckRollup, prCheckPollInterval = origFetch, origPoll }()
+	prCheckPollInterval = time.Millisecond
+	sha := strings.Repeat("a", 40)
+
+	calls := 0
+	fetchHeadCheckRollup = func(context.Context, string, int) (string, []headCheck, error) {
+		calls++
+		if calls < 3 {
+			return sha, []headCheck{{Status: "IN_PROGRESS"}}, nil
+		}
+		return sha, []headCheck{{Conclusion: "SUCCESS"}}, nil
+	}
+	outcome, err := waitForHeadChecks(context.Background(), "o/r", 1, sha, time.Second)
+	if err != nil || outcome != ciGreen || calls != 3 {
+		t.Fatalf("pending->green: %q %v calls=%d", outcome, err, calls)
+	}
+
+	fetchHeadCheckRollup = func(context.Context, string, int) (string, []headCheck, error) {
+		return sha, []headCheck{{Status: "QUEUED"}}, nil
+	}
+	outcome, err = waitForHeadChecks(context.Background(), "o/r", 1, sha, 5*time.Millisecond)
+	if err != nil || outcome != ciTimeout {
+		t.Fatalf("never concludes: %q %v, want timeout", outcome, err)
+	}
+
+	fetchHeadCheckRollup = func(context.Context, string, int) (string, []headCheck, error) {
+		return strings.Repeat("b", 40), []headCheck{{Conclusion: "SUCCESS"}}, nil
+	}
+	outcome, err = waitForHeadChecks(context.Background(), "o/r", 1, sha, time.Second)
+	if err != nil || outcome != ciHeadMoved {
+		t.Fatalf("head moved: %q %v", outcome, err)
+	}
+}
+
+func TestCommentFixCIPolicyValidation(t *testing.T) {
+	base := map[string]any{
+		"repo": "o/r", "authors": []string{"a"}, "branches": []string{"main"},
+		"allow_fix": true, "allow_resolve": true, "wait_for_ci": true, "ci_timeout_minutes": 15,
+		"model": "spark/m", "spark_origin": "https://x", "verify": "true", "worker": "w1", "commenters": []string{"bot"},
+	}
+	mustPolicy := func(t *testing.T, modifications map[string]any) PRCommentFixPolicy {
+		t.Helper()
+		doc := map[string]any{}
+		for k, v := range base {
+			doc[k] = v
+		}
+		for k, v := range modifications {
+			doc[k] = v
+		}
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p PRCommentFixPolicy
+		if err := json.Unmarshal(data, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := mustPolicy(t, nil)
+	if !p.WaitForCI || p.CITimeoutMinutes != 15 {
+		t.Fatalf("wait_for_ci fields not decoded: %+v", p)
+	}
+	if err := p.validate(); err != nil {
+		t.Fatalf("valid CI policy rejected: %v", err)
+	}
+	if err := mustPolicy(t, map[string]any{"ci_timeout_minutes": 61}).validate(); err == nil {
+		t.Fatal("ci_timeout_minutes=61 must be rejected")
+	}
+	if err := mustPolicy(t, map[string]any{"ci_timeout_minutes": -1}).validate(); err == nil {
+		t.Fatal("ci_timeout_minutes=-1 must be rejected")
+	}
+
+	// Legacy policy files (written before wait_for_ci existed) must still
+	// decode, with the CI gate off.
+	legacy := map[string]any{}
+	for k, v := range base {
+		legacy[k] = v
+	}
+	delete(legacy, "wait_for_ci")
+	delete(legacy, "ci_timeout_minutes")
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacyPolicy PRCommentFixPolicy
+	if err := json.Unmarshal(data, &legacyPolicy); err != nil {
+		t.Fatalf("legacy policy without CI keys rejected: %v", err)
+	}
+	if legacyPolicy.WaitForCI || legacyPolicy.CITimeoutMinutes != 0 {
+		t.Fatalf("legacy policy must default the CI gate off: %+v", legacyPolicy)
+	}
+	if err := legacyPolicy.validate(); err != nil {
+		t.Fatalf("legacy policy must validate: %v", err)
+	}
+
+	// Wrongly-typed optional keys are still rejected.
+	for _, key := range []string{"wait_for_ci", "ci_timeout_minutes"} {
+		doc := map[string]any{}
+		for k, v := range base {
+			doc[k] = v
+		}
+		doc[key] = "yes"
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var bad PRCommentFixPolicy
+		if json.Unmarshal(data, &bad) == nil {
+			t.Fatalf("%s with wrong type accepted", key)
+		}
+	}
+}
