@@ -223,6 +223,43 @@ type WorkerPerformance struct {
 	RankReason   string            `json:"rank_reason,omitempty"`
 }
 
+// rankPreference is one worker's opt-in dispatch ranking evidence: its
+// overall rank plus the strongest medium/high-confidence task entry backing
+// it. Workers without enough samples never appear.
+type rankPreference struct {
+	Rank       int
+	Task       string
+	Confidence string
+	Samples    int
+}
+
+// buildRankPreferences extracts dispatch-usable rank preferences for one
+// task ("review" or "remediation") from a performance report. A worker
+// qualifies only when it is eligible, ranked, and its entry for that task —
+// never another task's evidence — has confidence medium or high over at
+// least minSamples samples (default 3). Pure and deterministic.
+func buildRankPreferences(report PerformanceReport, task string, minSamples int) map[string]rankPreference {
+	if minSamples <= 0 {
+		minSamples = 3
+	}
+	out := map[string]rankPreference{}
+	for _, w := range report.Workers {
+		if !w.Eligible || w.Rank <= 0 {
+			continue
+		}
+		for _, t := range w.Tasks {
+			if t.Task != task || (t.Confidence != "medium" && t.Confidence != "high") {
+				continue
+			}
+			if t.Samples >= minSamples {
+				out[w.Worker] = rankPreference{Rank: w.Rank, Task: t.Task, Confidence: t.Confidence, Samples: t.Samples}
+			}
+			break
+		}
+	}
+	return out
+}
+
 // PerformanceReport is the full advisory scoring output.
 type PerformanceReport struct {
 	WindowSeconds int64               `json:"window_seconds"`

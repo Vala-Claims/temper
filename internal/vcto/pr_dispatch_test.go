@@ -311,6 +311,57 @@ func TestPRDispatchSparkFallback(t *testing.T) {
 	}
 }
 
+func TestPRDispatchRankedPreference(t *testing.T) {
+	now := time.Now()
+	cfg := config.Defaults()
+	mk := func(id string, headroom int) WorkerStatus {
+		return WorkerStatus{ID: id, Identity: id + "-identity", Agent: "codex", Provider: "openai",
+			Repos: []string{"demo/api"}, Roles: []string{"review"}, Health: "ready",
+			ObservedAt: now, ValidForSeconds: 600, Capacity: 10,
+			Quotas: []QuotaWindow{{RemainingPercent: &headroom, ResetsAt: now.Add(time.Hour)}}}
+	}
+	req := DispatchRequest{Repo: "demo/api", Role: "review", Builder: "author"}
+	pool := &prPool{eligible: []WorkerStatus{mk("aaa", 90), mk("bbb", 50)}}
+
+	// Without rankings the gated selector prefers the higher-headroom worker.
+	d, err := pool.selectPRWorker(cfg, req, now)
+	if err != nil || d.Selected == nil || d.Selected.Worker != "aaa" {
+		t.Fatalf("gated pick = %+v %v", d, err)
+	}
+
+	// With rankings, the top-ranked eligible worker wins over headroom and
+	// the decision explains why.
+	pool.ranks = map[string]map[string]rankPreference{"review": {
+		"aaa": {Rank: 3, Task: "review", Confidence: "high", Samples: 12},
+		"bbb": {Rank: 1, Task: "review", Confidence: "medium", Samples: 5},
+	}}
+	d, err = pool.selectPRWorker(cfg, req, now)
+	if err != nil || d.Selected == nil || d.Selected.Worker != "bbb" {
+		t.Fatalf("ranked pick = %+v %v", d, err)
+	}
+	reason := ""
+	for _, c := range d.Checks {
+		if c.Worker == "bbb" && strings.Contains(c.Reason, "performance rank 1") {
+			reason = c.Reason
+		}
+	}
+	if reason == "" {
+		t.Fatalf("missing rank explanation in checks: %+v", d.Checks)
+	}
+
+	// A ranked but ineligible worker is never resurrected.
+	pool.eligible[1].quotaReason = "paused by operator"
+	d, err = pool.selectPRWorker(cfg, req, now)
+	if err != nil || d.Selected == nil || d.Selected.Worker != "aaa" {
+		t.Fatalf("ineligible ranked worker picked: %+v %v", d, err)
+	}
+	for _, c := range d.Checks {
+		if strings.Contains(c.Reason, "performance rank") {
+			t.Fatalf("rank override leaked past eligibility: %+v", d.Checks)
+		}
+	}
+}
+
 func TestPRDispatchCapacityClaims(t *testing.T) {
 	claims := []DispatchClaim{
 		{Repo: "demo/api", Job: "pr-active", Held: true},

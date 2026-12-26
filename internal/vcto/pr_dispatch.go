@@ -43,6 +43,13 @@ type PRPolicy struct {
 	LinearAutoClose bool   `json:"linear_auto_close,omitempty"`
 	LinearTeam      string `json:"linear_team,omitempty"`
 	LinearOwner     string `json:"linear_owner,omitempty"`
+	// PreferRankedWorkers makes dispatch prefer higher-ranked workers from
+	// the merge-weighted performance report (pr-score) among candidates
+	// that already pass every eligibility gate. Default off; any ranking
+	// load failure fails open to the standard gated selection.
+	PreferRankedWorkers bool `json:"prefer_ranked_workers,omitempty"`
+	RankMinSamples      int  `json:"rank_min_samples,omitempty"`
+	RankWindowHours     int  `json:"rank_window_hours,omitempty"`
 }
 
 // PRDispatchOptions binds the consumer to one repository and one local ledger.
@@ -88,6 +95,9 @@ func (o PRDispatchOptions) validate() error {
 	}
 	if p.LinearHandoff && (p.LinearTeam == "" || p.LinearOwner == "") {
 		return fmt.Errorf("linear_handoff requires linear_team and linear_owner pins")
+	}
+	if p.RankMinSamples < 0 || p.RankWindowHours < 0 {
+		return fmt.Errorf("rank_min_samples and rank_window_hours must be non-negative")
 	}
 	for _, a := range p.Routes {
 		if prGoals[a] == "" {
@@ -476,6 +486,7 @@ type prPool struct {
 	eligible []WorkerStatus
 	quota    DispatchQuota
 	pauses   []Pause
+	ranks    map[string]map[string]rankPreference // task -> worker ID -> preference
 }
 
 func loadPRPool(ctx context.Context, o PRDispatchOptions, ledger *Ledger, claims []DispatchClaim) (*prPool, error) {
@@ -529,6 +540,23 @@ func loadPRPool(ctx context.Context, o PRDispatchOptions, ledger *Ledger, claims
 		}
 		p.eligible = append(p.eligible, w)
 	}
+	if o.Policy.PreferRankedWorkers {
+		window := time.Duration(o.Policy.RankWindowHours) * time.Hour
+		if window <= 0 {
+			window = 168 * time.Hour
+		}
+		report, lerr := LoadWorkerPerformance(ctx, time.Now(), window, ledger, PerformanceLoadOptions{WorkersPath: o.Workers})
+		if lerr != nil {
+			if o.Stderr != nil {
+				fmt.Fprintf(o.Stderr, "performance ranking unavailable (fail-open): %v\n", lerr)
+			}
+		} else {
+			p.ranks = map[string]map[string]rankPreference{
+				"review":      buildRankPreferences(report, "review", o.Policy.RankMinSamples),
+				"remediation": buildRankPreferences(report, "remediation", o.Policy.RankMinSamples),
+			}
+		}
+	}
 	return p, nil
 }
 
@@ -553,7 +581,55 @@ func (p *prPool) selectPRWorker(cfg config.Config, req DispatchRequest, now time
 			}
 		}
 	}
-	return SelectWorkerGated(cfg, req, candidates, now, p.pauses)
+	decision, err := SelectWorkerGated(cfg, req, candidates, now, p.pauses)
+	if err != nil || decision.State != "selected" || decision.Selected == nil || len(p.ranks) == 0 {
+		return decision, err
+	}
+	// Rank preference applies only among candidates the gated selector
+	// already passed; it never resurrects an ineligible worker. Order is
+	// deterministic: rank, then quota headroom, then worker ID.
+	eligible := map[string]bool{}
+	for _, c := range decision.Checks {
+		eligible[c.Worker] = c.Reason == "eligible"
+	}
+	type rankedCandidate struct {
+		worker WorkerStatus
+		rank   rankPreference
+		quota  int
+	}
+	task := "remediation"
+	if req.Role == "review" || req.Role == "acceptance" {
+		task = "review"
+	}
+	var ranked []rankedCandidate
+	for _, w := range candidates {
+		pref, ok := p.ranks[task][w.ID]
+		if !ok || !eligible[w.ID] {
+			continue
+		}
+		quota, _ := workerEligibility(cfg, req, w, now, p.pauses)
+		ranked = append(ranked, rankedCandidate{w, pref, quota})
+	}
+	if len(ranked) == 0 {
+		return decision, nil
+	}
+	slices.SortFunc(ranked, func(a, b rankedCandidate) int {
+		if a.rank.Rank != b.rank.Rank {
+			return a.rank.Rank - b.rank.Rank
+		}
+		if a.quota != b.quota {
+			return b.quota - a.quota
+		}
+		return strings.Compare(a.worker.ID, b.worker.ID)
+	})
+	pick := ranked[0]
+	if pick.worker.ID == decision.Selected.Worker {
+		return decision, nil
+	}
+	decision.Selected = &DispatchRoute{Worker: pick.worker.ID, Agent: pick.worker.Agent, Provider: pick.worker.Provider}
+	decision.Checks = append(decision.Checks, DispatchCheck{Worker: pick.worker.ID,
+		Reason: fmt.Sprintf("preferred by performance rank %d (task %s, confidence %s, %d samples)", pick.rank.Rank, pick.rank.Task, pick.rank.Confidence, pick.rank.Samples)})
+	return decision, nil
 }
 
 func activePRClaims(claims []DispatchClaim, repo string) int {
