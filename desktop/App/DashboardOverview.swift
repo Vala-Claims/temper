@@ -9,6 +9,7 @@ struct DashboardOverview: View {
     var body: some View {
         metricsGrid(data)
         operationsSection(data)
+        automationSection(data)
         repoOverviewSection(data)
         let workers = data.workers(for: repo)
         if !workers.isEmpty {
@@ -111,6 +112,57 @@ struct DashboardOverview: View {
                 }
             } else {
                 empty("No operations metrics in this snapshot. Run temper vcto sync --operations with a watch checkpoint and run store.")
+            }
+        }
+    }
+
+    /// automationSection renders the VCTO automation rollup from the
+    /// snapshot (verified merges journaled in the ledger, held claims per
+    /// worker, active pauses). Read-only: pause/resume lives in the control
+    /// section above, backed by the same ledger.
+    @ViewBuilder
+    private func automationSection(_ data: Snapshot) -> some View {
+        section("Automation") {
+            if let automation = data.automation {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !automation.merges.isEmpty {
+                        Text("Recent verified merges").font(.caption.bold()).foregroundStyle(.secondary)
+                        ForEach(automation.merges) { merge in
+                            HStack(spacing: 8) {
+                                Text(verbatim: merge.id).font(.caption.monospaced())
+                                Text(verbatim: String(merge.mergeCommit.prefix(8))).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                                Text(merge.at, style: .relative).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if !automation.heldClaims.isEmpty {
+                        Text("Held claims").font(.caption.bold()).foregroundStyle(.secondary)
+                        ForEach(automation.heldClaims) { claims in
+                            HStack(spacing: 8) {
+                                Text(verbatim: claims.worker).font(.caption.monospaced())
+                                Text(verbatim: "\(claims.held) held").font(.caption)
+                                if let age = claims.oldestAgeSeconds, age > 0 {
+                                    Text(verbatim: "oldest \(age / 60)m").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    if !automation.pauses.isEmpty {
+                        Text("Active pauses").font(.caption.bold()).foregroundStyle(.secondary)
+                        ForEach(automation.pauses) { pause in
+                            HStack(spacing: 8) {
+                                Text(verbatim: "\(pause.scope) · \(pause.target)").font(.caption.monospaced())
+                                Text(verbatim: pause.reason).font(.caption).foregroundStyle(.secondary)
+                                Text("until \(pause.until.formatted(date: .abbreviated, time: .shortened))").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if automation.merges.isEmpty && automation.heldClaims.isEmpty && automation.pauses.isEmpty {
+                        Text("No merges, held claims, or pauses recorded.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                empty("No automation data in this snapshot. Run temper vcto sync --operations where the ledger is reachable.")
             }
         }
     }

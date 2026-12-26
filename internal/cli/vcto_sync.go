@@ -150,6 +150,11 @@ func newVCTOSyncCmd(github func(context.Context, string) ([]vcto.ObservedPR, err
 					return fmt.Errorf("operations metrics: %w", metricsErr)
 				}
 				view.Operations = &metrics
+				automation, automationErr := vcto.LoadAutomationSnapshot(ctx, ledger, scope, claims, time.Now())
+				if automationErr != nil {
+					return fmt.Errorf("automation snapshot: %w", automationErr)
+				}
+				view.Automation = &automation
 			}
 			if !cached {
 				// Live syncs append one honest history row: the counts mirror

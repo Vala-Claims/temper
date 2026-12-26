@@ -159,15 +159,16 @@ type Link struct {
 // file is unchanged, and the history append consumes it in-package.
 type ReconcileView struct {
 	Snapshot
-	Cached           bool               `json:"cached"`
-	Links            []Link             `json:"candidate_links"`
-	ActiveRepo       string             `json:"active_repo,omitempty"`
-	ActiveSource     string             `json:"active_source,omitempty"`
-	EnrolledRepos    []string           `json:"enrolled_repos,omitempty"`
-	EnrolledTeams    []string           `json:"enrolled_teams,omitempty"`
-	Workers          []WorkerSummary    `json:"workers,omitempty"`
-	ExternalSessions []ExternalSession  `json:"external_sessions,omitempty"`
-	Operations       *OperationsMetrics `json:"operations,omitempty"`
+	Cached           bool                `json:"cached"`
+	Links            []Link              `json:"candidate_links"`
+	ActiveRepo       string              `json:"active_repo,omitempty"`
+	ActiveSource     string              `json:"active_source,omitempty"`
+	EnrolledRepos    []string            `json:"enrolled_repos,omitempty"`
+	EnrolledTeams    []string            `json:"enrolled_teams,omitempty"`
+	Workers          []WorkerSummary     `json:"workers,omitempty"`
+	ExternalSessions []ExternalSession   `json:"external_sessions,omitempty"`
+	Operations       *OperationsMetrics  `json:"operations,omitempty"`
+	Automation       *AutomationSnapshot `json:"automation,omitempty"`
 	fact             SnapshotFact
 }
 

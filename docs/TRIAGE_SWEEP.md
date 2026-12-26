@@ -1110,6 +1110,13 @@ ranked worker was preferred. Any ranking-load failure fails open to the
 standard gated selection. Rankings are keyed by worker — a worker's bound
 model in the policy follows the selection; there is no separate model rank.
 
+`temper vcto sync --operations` also attaches an `automation` snapshot
+section (recent journaled verified merges, held claims per worker, active
+pauses) that the macOS console renders read-only in its Automation section;
+pause/resume stays with the existing control section backed by the same
+ledger. Merge blockers and comment-fix results are not journaled yet, so
+they are not part of the section.
+
 #### Merged PR reconciliation
 
 For a `reconcile` job, the dispatcher verifies the PR is merged and fetches a bounded read-only evidence summary (`gh pr view`): head SHA, base/head refs, merge commit, mergedBy/at, review decision and check rollup. It resolves an issue only from an unambiguous `VAL-<n>` reference in the branch name; multiple or missing references become explicit blockers. It reads the linked Linear issue with `get_issue` and reports `already_completed`, `canceled_review_required`, `needs_acceptance`, `unknown_workflow_state`, `linear_profile_required` or `no_unique_branch_issue` plus a reason and missing-evidence list. Decisions include the `evidence` object; no Linear mutation is performed, no merged PR is marked Done from a merge alone, and `reconcile` remains read-only and preview-only on runner.
