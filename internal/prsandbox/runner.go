@@ -104,12 +104,23 @@ func (s *outputSeen) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// workerRunTimeout bounds the whole host-side sandbox run: the worker's own
+// --max-time (workerMaxTime) plus grace for staging, broker drain and
+// collection. The OMP turn bound alone is not sufficient host-side: a wedged
+// Bubblewrap/OMP process that ignores it would otherwise block the dispatch
+// pass — and its capacity leases — until the service manager kills the pass.
+// The deadline kills the sandboxed process via CommandContext and surfaces
+// as context.DeadlineExceeded so callers release capacity immediately.
+var workerRunTimeout = 20 * time.Minute
+
 // Run stages a private source tree, starts a single inference broker and
 // imports results only after Bubblewrap has reaped the namespace.
 func (r *Runner) Run(ctx context.Context, workspace, goal string, job Job) (err error) {
 	if r == nil || r.self == "" {
 		return errUnavailable
 	}
+	ctx, cancel := context.WithTimeout(ctx, workerRunTimeout)
+	defer cancel()
 	dir, err := os.MkdirTemp("", "temper-pr-")
 	if err != nil {
 		return errFailed
