@@ -464,6 +464,9 @@ func TestFilterEvents(t *testing.T) {
 	if got := filterEvents(evs, "tool"); len(got) != 1 || got[0].Type != event.ToolCompleted {
 		t.Fatalf("type match = %v", got)
 	}
+	if got := filterEvents(evs, "toolcompleted"); len(got) != 1 || got[0].Type != event.ToolCompleted {
+		t.Fatalf("dotless type match = %v", got)
+	}
 	if got := filterEvents(evs, "absent"); len(got) != 0 {
 		t.Fatalf("no match = %v", got)
 	}

@@ -1399,16 +1399,20 @@ func renderSessions(snap Snapshot, width int) string {
 }
 
 // filterEvents returns events whose type, headline, or raw data contains
-// the query (case-insensitive). Empty query returns the input unchanged.
+// the query (case-insensitive). Event types are dotted (e.g.
+// "tool.completed"), so a dot-stripped copy of both sides is also matched —
+// "toolcompleted" finds tool.completed events. Empty query returns the
+// input unchanged.
 func filterEvents(evs []event.Event, query string) []event.Event {
 	q := strings.ToLower(query)
 	if q == "" {
 		return evs
 	}
+	qFlat := strings.ReplaceAll(q, ".", "")
 	out := evs[:0:0]
 	for _, ev := range evs {
 		hay := strings.ToLower(string(ev.Type) + " " + eventHeadline(ev) + " " + string(ev.Data))
-		if strings.Contains(hay, q) {
+		if strings.Contains(hay, q) || strings.Contains(strings.ReplaceAll(hay, ".", ""), qFlat) {
 			out = append(out, ev)
 		}
 	}
