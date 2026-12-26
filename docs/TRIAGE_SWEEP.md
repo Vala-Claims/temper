@@ -1128,7 +1128,8 @@ write under the merge lock:
 
 1. **Handoff write (dispatch consumer).** With `"linear_handoff": true` plus
    `"linear_team"`/`"linear_owner"` pins in the review policy, each dispatch
-   pass links an open PR whose branch uniquely names a Linear issue: the
+   pass links an open PR from an enrolled, same-repository builder author
+   whose branch uniquely names a Linear issue: the
    issue moves to In Review with the PR attached, through the existing
    ledger-claim receipt machinery (preview passes verify read-only; failures
    surface as `handoff_failed` decisions and skip the job).
