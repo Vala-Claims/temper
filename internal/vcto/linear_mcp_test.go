@@ -211,9 +211,15 @@ func TestMCPRemoteLogFilterDropsBridgeTrace(t *testing.T) {
 }
 
 func TestFindNpxOutsideDockPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX install locations")
+	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("PATH", "/usr/bin:/bin")
+	// An empty PATH directory guarantees the LookPath miss this test is
+	// about; /usr/bin:/bin is not empty on every host (some ship npx there).
+	emptyPath := t.TempDir()
+	t.Setenv("PATH", emptyPath)
 	dir := filepath.Join(home, ".local", "bin")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -226,7 +232,7 @@ func TestFindNpxOutsideDockPath(t *testing.T) {
 	if err != nil || got != npx {
 		t.Fatalf("findNpx: %q %v", got, err)
 	}
-	if path := pathWithDir("/usr/bin:/bin", dir); path != dir+":/usr/bin:/bin" {
+	if path := pathWithDir(emptyPath, dir); path != dir+string(os.PathListSeparator)+emptyPath {
 		t.Fatalf("path: %s", path)
 	}
 }
