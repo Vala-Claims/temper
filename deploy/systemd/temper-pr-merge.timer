@@ -1,0 +1,9 @@
+[Unit]
+Description=Run Temper automatic PR merge scan every 2 minutes
+
+[Timer]
+OnCalendar=*:00/2
+Persistent=true
+
+[Install]
+WantedBy=timers.target
