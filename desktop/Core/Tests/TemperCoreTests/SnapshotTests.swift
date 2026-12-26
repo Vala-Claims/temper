@@ -47,6 +47,25 @@ private func fixture(_ rows: String = "[]", links: String = "[]", version: Int =
     #expect(snapshot.externalSessions?.first?.scoped == true)
 }
 
+@Test func automationSectionDecodesAndOlderSnapshotsOmitIt() throws {
+    var data = try #require(JSONSerialization.jsonObject(with: fixture()) as? [String: Any])
+    data["automation"] = [
+        "merges": [["repo": "demo/api", "pr": 7, "merge_commit": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "at": "2026-11-18T01:00:00Z"]],
+        "held_claims": [["worker": "spark-omp", "held": 2, "oldest_age_seconds": 600]],
+        "pauses": [["scope": "factory", "target": "demo/api", "reason": "deploy freeze", "until": "2026-11-18T03:00:00Z"]],
+    ]
+    let raw = try JSONSerialization.data(withJSONObject: data)
+    let snapshot = try Snapshot.decode(raw)
+    let automation = try #require(snapshot.automation)
+    #expect(automation.merges.first?.id == "demo/api#7")
+    #expect(automation.merges.first?.mergeCommit.hasPrefix("eeee") == true)
+    #expect(automation.heldClaims.first?.worker == "spark-omp")
+    #expect(automation.heldClaims.first?.oldestAgeSeconds == 600)
+    #expect(automation.pauses.first?.reason == "deploy freeze")
+    let legacy = try Snapshot.decode(fixture())
+    #expect(legacy.automation == nil)
+}
+
 @Test func malformedAndUnsupportedSnapshotsFail() throws {
     #expect(throws: SnapshotError.unsupportedVersion(2)) { try Snapshot.decode(fixture(version: 2)) }
     #expect(throws: (any Error).self) { try Snapshot.decode(Data("{}".utf8)) }

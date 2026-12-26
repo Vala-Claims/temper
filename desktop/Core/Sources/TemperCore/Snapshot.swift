@@ -185,6 +185,37 @@ public struct Snapshot: Decodable, Sendable {
         public let observedCost: Cost
     }
 
+    /// VCTO automation rollup (recent verified merges, held claims, pauses)
+    /// from the local ledger journal. Older snapshots omit it entirely.
+    public struct Automation: Decodable, Sendable {
+        public struct Merge: Decodable, Sendable, Identifiable {
+            public let repo: String
+            public let pr: Int
+            public let mergeCommit: String
+            public let at: Date
+            public var id: String { "\(repo)#\(pr)" }
+        }
+
+        public struct HeldClaims: Decodable, Sendable, Identifiable {
+            public let worker: String
+            public let held: Int
+            public let oldestAgeSeconds: Int64?
+            public var id: String { worker }
+        }
+
+        public struct Pause: Decodable, Sendable, Identifiable {
+            public let scope: String
+            public let target: String
+            public let reason: String
+            public let until: Date
+            public var id: String { "\(scope)\u{0}\(target)" }
+        }
+
+        public let merges: [Merge]
+        public let heldClaims: [HeldClaims]
+        public let pauses: [Pause]
+    }
+
     public let schemaVersion: Int
     public let generatedAt: Date
     public let sources: Sources
@@ -201,9 +232,10 @@ public struct Snapshot: Decodable, Sendable {
     public let workers: [Worker]?
     public let externalSessions: [ExternalSession]?
     public let operations: Operations?
+    public let automation: Automation?
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, generatedAt, sources, openPrs, inReview, inProgress, cached, candidateLinks, activeRepo, activeSource, enrolledRepos, enrolledTeams, workers, externalSessions, operations
+        case schemaVersion, generatedAt, sources, openPrs, inReview, inProgress, cached, candidateLinks, activeRepo, activeSource, enrolledRepos, enrolledTeams, workers, externalSessions, operations, automation
         case completedLast24h = "completedLast24H"
     }
 
