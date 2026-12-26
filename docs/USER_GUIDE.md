@@ -4,7 +4,7 @@ To supervise a coding agent in a checkout, use `temper run`. To see GitHub PRs a
 
 ## Try the dashboard without connecting accounts
 
-On macOS 15 or later, [install the dashboard](../README.md#native-macos-dashboard) and choose **Load Sample**. To see exactly what the CLI supplies, run this from a Temper checkout with Go 1.25 or newer:
+On macOS 15 or later, [install the dashboard](../README.md#native-macos-dashboard) and choose **Load Sample**. To see exactly what the CLI supplies, run this from a Temper checkout with Go 1.27.5 or newer:
 
 ```bash
 demo=$(mktemp -d)

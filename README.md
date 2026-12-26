@@ -25,7 +25,7 @@ Publishing a release is covered separately in [the release guide](docs/RELEASING
 
 ## Install
 
-With [Go 1.25 or newer](https://go.dev/dl/) installed, run:
+With [Go 1.27.5 or newer](https://go.dev/dl/) installed, run:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Vala-Claims/temper/main/install.sh | bash
