@@ -449,3 +449,60 @@ func TestPRHeadlines(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFilterEvents(t *testing.T) {
+	evs := []event.Event{
+		{Type: event.ToolCompleted, Data: []byte(`{"tool":"read","output":"ok"}`)},
+		{Type: event.RunFailed, Data: []byte(`{"error":"Signal: Killed"}`)},
+	}
+	if got := filterEvents(evs, ""); len(got) != 2 {
+		t.Fatalf("empty query = %v", got)
+	}
+	if got := filterEvents(evs, "killed"); len(got) != 1 || got[0].Type != event.RunFailed {
+		t.Fatalf("data match = %v", got)
+	}
+	if got := filterEvents(evs, "tool"); len(got) != 1 || got[0].Type != event.ToolCompleted {
+		t.Fatalf("type match = %v", got)
+	}
+	if got := filterEvents(evs, "absent"); len(got) != 0 {
+		t.Fatalf("no match = %v", got)
+	}
+	if rendered := renderEvents(evs, 80, "absent"); !strings.Contains(stripANSI(rendered), "no events match") {
+		t.Fatalf("rendered = %q", stripANSI(rendered))
+	}
+}
+
+func TestLogSearchKeys(t *testing.T) {
+	m := New(Options{})
+	m.phase = phaseRunning
+	m.input.Blur()
+	send := func(msg tea.KeyMsg) Model {
+		next, _ := m.handleKey(msg)
+		mm, ok := next.(Model)
+		if !ok {
+			t.Fatalf("handleKey returned %T", next)
+		}
+		m = mm
+		return m
+	}
+	send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	if !m.searchOn {
+		t.Fatal("/ did not start search")
+	}
+	send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("err")})
+	if m.searchQuery != "err" {
+		t.Fatalf("query = %q", m.searchQuery)
+	}
+	send(tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.searchQuery != "er" {
+		t.Fatalf("after backspace = %q", m.searchQuery)
+	}
+	send(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.searchOn || m.searchQuery != "er" {
+		t.Fatalf("esc exits search keeping filter: on=%v q=%q", m.searchOn, m.searchQuery)
+	}
+	send(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.searchQuery != "" {
+		t.Fatalf("second esc clears filter: q=%q", m.searchQuery)
+	}
+}

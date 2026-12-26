@@ -26,6 +26,8 @@ temper run --plain "Run the existing tests and explain any failures without edit
 
 `--plain` changes output, **not permissions**. An agent can run commands and change files. Use a disposable checkout for experiments. With the run ID from the session, use `temper inspect <run-id>` to review the record or `temper continue <run-id>` to resume it. Run `temper` without arguments for the interactive terminal UI.
 
+In the terminal UI, `tab` cycles panes (log, model I/O, sessions, VCTO). The log pane is searchable: press `/`, type to filter events live (the footer shows the match count), `enter`/`esc` to stop typing while keeping the filter, and `esc` again to clear it. Search runs over already-loaded events — no extra I/O — so the terminal stays responsive on long runs.
+
 ## Connect a workspace and refresh the dashboard
 
 Use an authenticated GitHub CLI (`gh`), Node.js and `npx`. Run the following as the account that will run Temper. Pick a separate profile name per Linear workspace and use it consistently on this machine.

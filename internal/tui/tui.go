@@ -7,16 +7,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/Vala-Claims/temper/internal/agent"
 	"github.com/Vala-Claims/temper/internal/config"
 	"github.com/Vala-Claims/temper/internal/event"
 	"github.com/Vala-Claims/temper/internal/provider"
 	"github.com/Vala-Claims/temper/internal/run"
+	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 type phase int
@@ -144,6 +144,8 @@ type Model struct {
 	models       []string
 	pane         pane
 	follow       bool
+	searchOn     bool
+	searchQuery  string
 	vcto         vctoState
 	vctoCfg      config.Config
 }
@@ -455,7 +457,7 @@ func (m *Model) refreshPane(snap Snapshot) {
 	case paneVCTO:
 		m.vp.SetContent(renderVCTO(m.vcto, inner))
 	default:
-		m.vp.SetContent(renderEvents(snap.Events, inner))
+		m.vp.SetContent(renderEvents(snap.Events, inner, m.searchQuery))
 	}
 	if m.follow {
 		m.vp.GotoBottom()
@@ -708,6 +710,36 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	if (m.phase == phaseRunning || m.phase == phaseDone) && key == "tab" {
 		return m.togglePane()
+	}
+
+	if m.searchOn {
+		switch key {
+		case "enter", "esc":
+			m.searchOn = false
+			return m, nil
+		case "backspace":
+			r := []rune(m.searchQuery)
+			if len(r) > 0 {
+				m.searchQuery = string(r[:len(r)-1])
+			}
+			m.syncPane()
+			return m, nil
+		default:
+			if len(msg.Runes) > 0 {
+				m.searchQuery += string(msg.Runes)
+				m.syncPane()
+			}
+			return m, nil
+		}
+	}
+	if key == "/" && (m.phase == phaseRunning || m.phase == phaseDone || m.inspect) && !m.input.Focused() {
+		m.searchOn = true
+		return m, nil
+	}
+	if key == "esc" && m.searchQuery != "" {
+		m.searchQuery = ""
+		m.syncPane()
+		return m, nil
 	}
 
 	if (m.phase == phaseRunning || m.phase == phaseDone || m.inspect) && m.handleScroll(key) {
@@ -1214,6 +1246,9 @@ func (m Model) footer(snap Snapshot) string {
 	if m.ready && !m.vp.AtBottom() {
 		hint = "more ↓  ·  " + hint
 	}
+	if m.searchOn || m.searchQuery != "" {
+		hint = fmt.Sprintf("/%s · %d matches  ·  %s", m.searchQuery, len(filterEvents(snap.Events, m.searchQuery)), hint)
+	}
 	return fmt.Sprintf("%s %s  %d%%  %s  reflex %s %s  in %s / out %s  ·  %s",
 		spin, bar, pct, elapsed, mode, ref, compactTok(snap.TokensPrompt), compactTok(snap.TokensCompletion), hint)
 }
@@ -1273,7 +1308,7 @@ then:   s status  ? help  e last eval
         j/k scroll  g/G top/bottom
         a toggle reflex human/auto  y approve recovery
         n new goal  q quit  esc cancel prefix
-↑↓      scroll pane  ·  pgup/pgdn page
+↑↓      scroll pane  ·  pgup/pgdn page  ·  / search log  ·  esc clear search
 end     jump to latest (re-enables follow)
 g / G   top / latest while a run is live
 wheel   scroll  ·  live follow until you scroll up
@@ -1363,9 +1398,30 @@ func renderSessions(snap Snapshot, width int) string {
 	return b.String()
 }
 
-func renderEvents(evs []event.Event, width int) string {
+// filterEvents returns events whose type, headline, or raw data contains
+// the query (case-insensitive). Empty query returns the input unchanged.
+func filterEvents(evs []event.Event, query string) []event.Event {
+	q := strings.ToLower(query)
+	if q == "" {
+		return evs
+	}
+	out := evs[:0:0]
+	for _, ev := range evs {
+		hay := strings.ToLower(string(ev.Type) + " " + eventHeadline(ev) + " " + string(ev.Data))
+		if strings.Contains(hay, q) {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func renderEvents(evs []event.Event, width int, query string) string {
 	if len(evs) == 0 {
 		return dimStyle.Render("waiting for events…")
+	}
+	evs = filterEvents(evs, query)
+	if len(evs) == 0 {
+		return dimStyle.Render(fmt.Sprintf("no events match %q", query))
 	}
 	if width < 24 {
 		width = 24
