@@ -17,12 +17,13 @@ func TestPRHandoff(t *testing.T) {
 	now := time.Date(2026, 11, 20, 1, 0, 0, 0, time.UTC)
 	head := strings.Repeat("a", 40)
 	for _, tc := range []struct {
-		name, branch, wantState, wantErr               string
-		apply, draft, partial, already, changed, stale bool
-		writes                                         int
+		name, branch, wantState, wantErr                             string
+		apply, draft, partial, already, changed, stale, zeroExpected bool
+		writes                                                       int
 	}{
 		{name: "preview", wantState: "preview"},
 		{name: "verified despite lost response", apply: true, wantState: "linked", writes: 1},
+		{name: "fresh revision pin (automation)", apply: true, zeroExpected: true, wantState: "linked", writes: 1},
 		{name: "already linked", apply: true, already: true, wantState: "already_linked"},
 		{name: "ambiguous branch", branch: "work/val-42-and-val-43", wantErr: "unambiguously"},
 		{name: "draft", draft: true, wantErr: "non-draft"},
@@ -84,6 +85,9 @@ func TestPRHandoff(t *testing.T) {
 			expected := now
 			if tc.stale {
 				expected = now.Add(-time.Second)
+			}
+			if tc.zeroExpected {
+				expected = time.Time{}
 			}
 			invoke := func() (PRHandoff, error) {
 				return handoffPRToLinear(ctx, ledger, caller, readPR, "VAL-42", "team", "demo/api", "owner", 7, head, expected)

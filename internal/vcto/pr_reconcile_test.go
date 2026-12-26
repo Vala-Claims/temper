@@ -3,12 +3,15 @@ package vcto
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMergeBranchIssue(t *testing.T) {
@@ -125,4 +128,96 @@ esac
 	if !strings.Contains(buf.String(), `"issue":"VAL-123"`) {
 		t.Fatalf("missing issue evidence: %s", buf.String())
 	}
+}
+
+// mutableCloseCaller is a Linear fake whose issue status flips to Done when
+// save_issue targets the Done state, mirroring the real read-back contract.
+type mutableCloseCaller struct {
+	status, statusType string
+	revision           time.Time
+	saves              int
+	comments           []string
+}
+
+func (m *mutableCloseCaller) caller() linearToolCaller {
+	return toolCall(func(_ context.Context, p *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+		result := func(body string) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: body}}}, nil
+		}
+		switch p.Name {
+		case "get_issue":
+			body, _ := json.Marshal(map[string]any{
+				"id": "VAL-42", "uuid": "00000000-0000-4000-8000-000000000042", "teamId": "team-1",
+				"status": m.status, "statusType": m.statusType, "assigneeId": "owner-1", "updatedAt": m.revision,
+			})
+			return result(string(body))
+		case "list_issue_statuses":
+			return result(`[{"id":"done-id","type":"completed","name":"Done"},{"id":"review-id","type":"started","name":"In Review"}]`)
+		case "save_comment":
+			args := p.Arguments.(map[string]any)
+			m.comments = append(m.comments, fmt.Sprint(args["body"]))
+			return result(`{"ok":true}`)
+		case "list_comments":
+			items := []map[string]any{}
+			for i, c := range m.comments {
+				items = append(items, map[string]any{"id": fmt.Sprintf("c%d", i+1), "body": c})
+			}
+			body, _ := json.Marshal(map[string]any{"comments": items})
+			return result(string(body))
+		case "save_issue":
+			m.saves++
+			if args := p.Arguments.(map[string]any); args["state"] == "done-id" {
+				m.status, m.statusType = "Done", "completed"
+			}
+			return result(`{"ok":true}`)
+		}
+		return nil, fmt.Errorf("unexpected tool: %s", p.Name)
+	})
+}
+
+func TestCloseMergedIssue(t *testing.T) {
+	ev := prMergeEvidence{Number: 7, MergeSHA: strings.Repeat("e", 40), MergedAt: "2026-12-20T00:00:00Z",
+		MergedBy: "kyle", ReviewDecision: "APPROVED", Checks: []string{"ci: SUCCESS"}}
+
+	openLedger := func(t *testing.T) *Ledger {
+		t.Helper()
+		l, err := OpenLedger(context.Background(), filepath.Join(t.TempDir(), "ledger.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		return l
+	}
+	revision := time.Date(2026, 12, 20, 1, 0, 0, 0, time.UTC)
+
+	t.Run("closes an In Review issue after verified merge", func(t *testing.T) {
+		fake := &mutableCloseCaller{status: "In Review", statusType: "started", revision: revision}
+		state, reason, err := closeMergedIssue(context.Background(), fake.caller(), openLedger(t), "demo/api", ev, "VAL-42")
+		if err != nil || state != "closed" {
+			t.Fatalf("state=%q reason=%q err=%v", state, reason, err)
+		}
+		if fake.saves != 1 || len(fake.comments) != 1 || !strings.Contains(fake.comments[0], "Closure record: temper-closure:") {
+			t.Fatalf("saves=%d comments=%v", fake.saves, fake.comments)
+		}
+	})
+
+	t.Run("refuses issues that never handed off", func(t *testing.T) {
+		fake := &mutableCloseCaller{status: "In Progress", statusType: "started", revision: revision}
+		state, _, err := closeMergedIssue(context.Background(), fake.caller(), openLedger(t), "demo/api", ev, "VAL-42")
+		if err != nil || state != "needs_acceptance" {
+			t.Fatalf("state=%q err=%v", state, err)
+		}
+		if fake.saves != 0 || len(fake.comments) != 0 {
+			t.Fatalf("no Linear write may happen before handoff: saves=%d comments=%v", fake.saves, fake.comments)
+		}
+	})
+
+	t.Run("already completed is a no-op", func(t *testing.T) {
+		fake := &mutableCloseCaller{status: "Done", statusType: "completed", revision: revision}
+		state, _, err := closeMergedIssue(context.Background(), fake.caller(), openLedger(t), "demo/api", ev, "VAL-42")
+		if err != nil || state != "already_completed" || fake.saves != 0 {
+			t.Fatalf("state=%q err=%v saves=%d", state, err, fake.saves)
+		}
+	})
+
 }

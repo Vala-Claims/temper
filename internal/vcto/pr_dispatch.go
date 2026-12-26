@@ -34,6 +34,15 @@ type PRPolicy struct {
 	SparkOrigin   string             `json:"spark_origin,omitempty"`
 	Remediation   *RemediationPolicy `json:"remediation,omitempty"`
 	MaxCycles     int                `json:"max_cycles,omitempty"`
+	// LinearHandoff makes dispatch link the open PR to its Linear issue
+	// (In Review + PR attachment) before review work proceeds; the merge
+	// gate then verifies the link read-only. LinearAutoClose additionally
+	// authorizes the reconcile route to close verified merged issues.
+	// Both default off; old policy files decode unchanged.
+	LinearHandoff   bool   `json:"linear_handoff,omitempty"`
+	LinearAutoClose bool   `json:"linear_auto_close,omitempty"`
+	LinearTeam      string `json:"linear_team,omitempty"`
+	LinearOwner     string `json:"linear_owner,omitempty"`
 }
 
 // PRDispatchOptions binds the consumer to one repository and one local ledger.
@@ -77,11 +86,15 @@ func (o PRDispatchOptions) validate() error {
 	if p.MaxCycles < 0 || p.MaxCycles > 10 {
 		return fmt.Errorf("max_cycles must be between 1 and 10 (0 selects the default)")
 	}
+	if p.LinearHandoff && (p.LinearTeam == "" || p.LinearOwner == "") {
+		return fmt.Errorf("linear_handoff requires linear_team and linear_owner pins")
+	}
 	for _, a := range p.Routes {
 		if prGoals[a] == "" {
 			return fmt.Errorf("unknown PR route %q", a)
 		}
-		if o.Apply && a != "review" && a != "incremental" && a != "classify" && a != "investigate" && a != "remediate" && a != "conflict" {
+		if o.Apply && a != "review" && a != "incremental" && a != "classify" && a != "investigate" && a != "remediate" && a != "conflict" &&
+			!(a == "reconcile" && p.LinearAutoClose) {
 			return fmt.Errorf("apply policy permits only review, incremental, classify, investigate, remediate and conflict routes; %q is not yet authorized", a)
 		}
 	}
@@ -113,6 +126,7 @@ type prDecision struct {
 	Action             string               `json:"action"`
 	State              string               `json:"state"`
 	Issue              string               `json:"issue,omitempty"`
+	Handoff            string               `json:"handoff,omitempty"`
 	Decision           *DispatchDecision    `json:"decision,omitempty"`
 	Model              string               `json:"model,omitempty"`
 	CommentIDs         []string             `json:"comment_ids,omitempty"`
@@ -568,6 +582,11 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 			return evErr
 		}
 		d.Evidence = &ev
+		if o.Apply && o.Policy.LinearAutoClose && d.Issue != "" && len(ev.Missing) == 0 && !ev.unsafeChecks {
+			state, reason, cerr := autoCloseMergedIssue(ctx, o, ledger, ev, d.Issue)
+			d.State, d.Reason = state, reason
+			return cerr
+		}
 		state, reason, err := reconcileMergeEvidence(ctx, o.Profile, d.Issue, ev, nil)
 		d.State, d.Reason = state, reason
 		if state == "needs_acceptance" && len(ev.Missing) > 0 {
@@ -575,6 +594,25 @@ func processPRJob(ctx context.Context, o PRDispatchOptions, ledger *Ledger, clai
 			d.Reason = reason
 		}
 		return err
+	}
+	// Pre-merge handoff consumer: link the open PR to its Linear issue
+	// (In Review + PR attachment) so the merge gate's read-only check can
+	// pass and a direct merge cannot skip the handoff permanently. Preview
+	// passes verify without writing (nil ledger); apply passes go through
+	// the handoff ledger-claim receipt machinery.
+	if o.Policy.LinearHandoff && o.Profile != "" && s.State == "OPEN" {
+		if issue := mergeBranchIssue(p.HeadRefName); issue != "" {
+			var lg *Ledger
+			if o.Apply {
+				lg = ledger
+			}
+			res, herr := dispatchHandoff(ctx, lg, o.Profile, issue, o.Policy.LinearTeam, o.Repo, o.Policy.LinearOwner, j.Number, j.Head, time.Time{}, o.Stderr)
+			if herr != nil {
+				d.State, d.Reason = "handoff_failed", herr.Error()
+				return nil
+			}
+			d.Issue, d.Handoff = issue, res.State
+		}
 	}
 	login := strings.ToLower(p.Author.Login)
 	if *p.IsCrossRepository || login == "" {
