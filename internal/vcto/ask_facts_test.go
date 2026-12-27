@@ -20,9 +20,17 @@ func TestGatherAskFactsRecentMerges(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 27, 2, 0, 0, 0, time.UTC)
-	if _, err := ledger.db.ExecContext(ctx, `INSERT INTO action_journal(scope,action_key,owner,lease_until_ns,outcome,created_ns,outcome_ns) VALUES (?,?,?,?,?,?,?)`,
-		scope.key(), "merge:demo/api#7", "worker", 0, "abc123", now.UnixNano(), now.UnixNano()); err != nil {
+	// Merge receipts are journaled by the gate under its own enrollment
+	// (repo + "pr-merge"); write through the producer APIs there.
+	gateScope, err := Enroll([]string{"demo/api"}, []string{"pr-merge"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := ledger.ClaimAction(ctx, gateScope, "merge:demo/api#7", "controller", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ledger.FinishAction(ctx, gateScope, "merge:demo/api#7", "controller", "abc123"); err != nil || !ok {
+		t.Fatalf("finish merge receipt: ok=%v err=%v", ok, err)
 	}
 	facts, _, err := GatherAskFacts(ctx, ledger, scope, now)
 	if err != nil {
