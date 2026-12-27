@@ -1,6 +1,8 @@
 # Dashboard updates evaluation (Sparkle / App Store)
 
-Evaluation for VAL-5090. Decision record only — no implementation yet.
+Evaluation for VAL-5090. **Implemented for VAL-5425** — see the Sparkle
+section of [DASHBOARD_RELEASE.md](DASHBOARD_RELEASE.md) for key custody,
+feed URL, and rollback procedure. This file remains the decision record.
 
 ## Current state
 
@@ -41,7 +43,8 @@ needs except the feed and the update signature:
 - **Versioning prerequisite:** Sparkle compares `CFBundleVersion`. The
   static build `1` must become monotonic per release (derive from the
   `dashboard-v*` tag in the release workflow) or updates will never be
-  offered.
+  offered. (Resolved in implementation: the workflow already passed
+  `CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER`, which is monotonic.)
 
 ### Security requirements
 

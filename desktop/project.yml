@@ -5,6 +5,9 @@ options:
 packages:
   TemperCore:
     path: Core
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: 2.11.1
 settings:
   base:
     SWIFT_VERSION: '6.0'
@@ -22,13 +25,14 @@ targets:
         buildPhase: resources
     dependencies:
       - package: TemperCore
+      - package: Sparkle
+    # Committed Info.plist (incl. Sparkle SUFeedURL/SUPublicEDKey);
+    # wired via INFOPLIST_FILE in settings below.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.valaclaims.temper.dashboard
         PRODUCT_NAME: Temper
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleName: Temper
-        INFOPLIST_KEY_CFBundleDisplayName: Temper
+        INFOPLIST_FILE: Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         MARKETING_VERSION: '0.4.0'
