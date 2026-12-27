@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Vala-Claims/temper/internal/event"
 )
@@ -71,6 +72,7 @@ func looksLikeDiff(s string) bool {
 func (m *Model) openDiff() {
 	if m.hub == nil {
 		m.hint = "no diff — no run attached"
+		m.hintAt = time.Now()
 		return
 	}
 	m.diffList = m.diffList[:0]
@@ -81,6 +83,7 @@ func (m *Model) openDiff() {
 	}
 	if len(m.diffList) == 0 {
 		m.hint = "no diff in this run yet"
+		m.hintAt = time.Now()
 		return
 	}
 	m.diffIdx = len(m.diffList) - 1

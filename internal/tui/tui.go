@@ -108,49 +108,58 @@ type Options struct {
 }
 
 type Model struct {
-	phase        phase
-	overlay      overlay
-	input        textinput.Model
-	spin         spinner.Model
-	vp           viewport.Model
-	goal         string
-	agent        string
-	provider     string
-	model        string
-	hub          *run.Hub
-	cancel       context.CancelFunc
-	inspect      bool
-	width        int
-	height       int
-	start        time.Time
-	ready        bool
-	err          error
-	onStart      StartFn
-	onFollow     FollowFn
-	onDraft      func(string)
-	onMode       ModeFn
-	onApprove    ApproveFn
-	external     bool
-	catalog      provider.Status
-	listFn       func(string) ([]string, error)
-	listSessions func(string) ([]agent.SessionPick, error)
-	cursorSess   string
-	cursorWS     string
-	attach       AttachSpec
-	sessionPicks []agent.SessionPick
-	items        []pickItem
-	cursor       int
-	hint         string
-	prefix       bool
-	models       []string
-	pane         pane
-	follow       bool
-	searchOn     bool
-	searchQuery  string
-	diffList     []event.Event
-	diffIdx      int
-	vcto         vctoState
-	vctoCfg      config.Config
+	phase            phase
+	overlay          overlay
+	input            textinput.Model
+	spin             spinner.Model
+	vp               viewport.Model
+	goal             string
+	agent            string
+	provider         string
+	model            string
+	hub              *run.Hub
+	cancel           context.CancelFunc
+	inspect          bool
+	width            int
+	height           int
+	start            time.Time
+	ready            bool
+	err              error
+	onStart          StartFn
+	onFollow         FollowFn
+	onDraft          func(string)
+	onMode           ModeFn
+	onApprove        ApproveFn
+	external         bool
+	catalog          provider.Status
+	listFn           func(string) ([]string, error)
+	listSessions     func(string) ([]agent.SessionPick, error)
+	cursorSess       string
+	cursorWS         string
+	attach           AttachSpec
+	sessionPicks     []agent.SessionPick
+	items            []pickItem
+	cursor           int
+	hint             string
+	hintAt           time.Time
+	prefix           bool
+	models           []string
+	pane             pane
+	follow           bool
+	searchOn         bool
+	searchQuery      string
+	diffList         []event.Event
+	diffIdx          int
+	gitStatus        gitStatus
+	gitLoaded        bool
+	gitLoading       bool
+	gitAt            time.Time
+	gitWS            string
+	sawRunning       bool
+	notifiedDone     bool
+	notifiedRecovery bool
+	vcto             vctoState
+	vctoCfg          config.Config
 }
 
 func New(opts Options) Model {
@@ -214,6 +223,53 @@ type splashDone struct{}
 
 func splashWait() tea.Cmd {
 	return tea.Tick(700*time.Millisecond, func(time.Time) tea.Msg { return splashDone{} })
+}
+
+// bellCmd rings the terminal bell: the run-finished / recovery-needed
+// signal for an operator looking at another pane.
+func bellCmd() tea.Cmd {
+	return func() tea.Msg {
+		fmt.Print("\a")
+		return nil
+	}
+}
+
+// noteDone reports whether this observation is the running→done transition
+// to announce (bell + hint). Attaching to an already-finished run never
+// fires; a fresh run re-arms on its first not-done observation.
+func (m *Model) noteDone(snap Snapshot) bool {
+	if !snap.Done {
+		m.sawRunning = true
+		m.notifiedDone = false
+		return false
+	}
+	if !m.sawRunning || m.notifiedDone {
+		m.notifiedDone = true
+		return false
+	}
+	m.notifiedDone = true
+	if strings.Contains(snap.State, "fail") {
+		m.hint = "run failed — see log"
+	} else {
+		m.hint = "run complete"
+	}
+	m.hintAt = time.Now()
+	return true
+}
+
+// noteRecovery reports whether recovery just became pending (empty→set
+// transition), so the bell fires once per pending episode — not per tick
+// and not per esc-dismiss of the overlay.
+func (m *Model) noteRecovery(snap Snapshot) bool {
+	if snap.PendingRecovery == "" {
+		m.notifiedRecovery = false
+		return false
+	}
+	if m.notifiedRecovery {
+		return false
+	}
+	m.notifiedRecovery = true
+	return true
 }
 
 func tickEvery() tea.Cmd {
@@ -601,15 +657,42 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case gitStatusMsg:
+		m.gitLoading = false
+		m.gitStatus = msg.st
+		m.gitLoaded = msg.st.Branch != ""
+		return m, nil
+
 	case spinner.TickMsg:
 		var cmd tea.Cmd
 		m.spin, cmd = m.spin.Update(msg)
 		return m, cmd
 
 	case tickMsg:
+		var extra []tea.Cmd
 		if m.hub != nil && m.ready && (m.phase == phaseRunning || m.phase == phaseDone || m.inspect) {
 			snap := m.hub.Get()
 			m.refreshPane(snap)
+			if m.hint != "" && !m.hintAt.IsZero() && time.Since(m.hintAt) > 8*time.Second {
+				m.hint = ""
+			}
+			if snap.Workspace != "" && snap.Workspace != m.gitWS {
+				m.gitWS = snap.Workspace
+				m.gitLoaded = false
+				m.gitStatus = gitStatus{}
+				m.gitAt = time.Time{}
+			}
+			if snap.Workspace != "" && !m.gitLoading && time.Since(m.gitAt) > 5*time.Second {
+				m.gitLoading = true
+				m.gitAt = time.Now()
+				extra = append(extra, loadGitStatus(snap.Workspace))
+			}
+			if m.noteDone(snap) {
+				extra = append(extra, bellCmd())
+			}
+			if m.noteRecovery(snap) {
+				extra = append(extra, bellCmd())
+			}
 			if snap.PendingRecovery != "" && m.overlay == overlayNone && m.phase == phaseRunning {
 				m.overlay = overlayRecover
 			}
@@ -622,10 +705,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.armReply()
 				}
 				m.layout()
-				return m, tea.Batch(tickEvery(), textinput.Blink)
+				return m, tea.Batch(append([]tea.Cmd{tickEvery(), textinput.Blink}, extra...)...)
 			}
 		}
-		return m, tickEvery()
+		return m, tea.Batch(append([]tea.Cmd{tickEvery()}, extra...)...)
 
 	case tea.MouseMsg:
 		if m.phase == phaseRunning || m.phase == phaseDone || m.inspect {
@@ -707,6 +790,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		cmd, ok := prefixCommand(key)
 		if !ok {
 			m.hint = "unknown prefix command"
+			m.hintAt = time.Now()
 			return m, nil
 		}
 		return m.runPrefix(cmd)
@@ -761,6 +845,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if key == "d" && (m.phase == phaseRunning || m.phase == phaseDone || m.inspect) && !m.input.Focused() {
 		m.openDiff()
 		return m, nil
+	}
+	if key == "a" && (m.phase == phaseRunning || m.phase == phaseDone || m.inspect) && !m.input.Focused() && m.overlay == overlayNone {
+		return m.runPrefix("mode")
 	}
 	if (m.phase == phaseRunning || m.phase == phaseDone || m.inspect) && m.handleScroll(key) {
 		return m, nil
@@ -879,6 +966,7 @@ func (m Model) runPrefix(cmd string) (tea.Model, tea.Cmd) {
 		if m.onMode != nil {
 			mode := m.onMode()
 			m.hint = "reflex " + mode
+			m.hintAt = time.Now()
 		}
 		return m, nil
 	case "approve":
@@ -1271,8 +1359,17 @@ func (m Model) footer(snap Snapshot) string {
 	if m.searchOn || m.searchQuery != "" {
 		hint = fmt.Sprintf("/%s · %d matches  ·  %s", m.searchQuery, len(filterEvents(snap.Events, m.searchQuery)), hint)
 	}
-	return fmt.Sprintf("%s %s  %d%%  %s  reflex %s %s  in %s / out %s  ·  %s",
+	if m.hint != "" && !m.hintAt.IsZero() {
+		hint = m.hint + "  ·  " + hint
+	}
+	line := fmt.Sprintf("%s %s  %d%%  %s  reflex %s %s  in %s / out %s  ·  %s",
 		spin, bar, pct, elapsed, mode, ref, compactTok(snap.TokensPrompt), compactTok(snap.TokensCompletion), hint)
+	if m.gitLoaded {
+		if gl := m.gitStatus.gitLine(); gl != "" {
+			line += "\n" + dimStyle.Render(gl)
+		}
+	}
+	return line
 }
 
 func (m Model) prefixHint() string {
@@ -1332,6 +1429,7 @@ then:   s status  ? help  e last eval
         n new goal  q quit  esc cancel prefix
 ↑↓      scroll pane  ·  pgup/pgdn page  ·  / search log  ·  esc clear search
 d       diff viewer (latest patch; ↑↓ cycle, esc close)
+a       reflex human/auto (also ctrl+b a)
 end     jump to latest (re-enables follow)
 g / G   top / latest while a run is live
 wheel   scroll  ·  live follow until you scroll up
