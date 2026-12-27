@@ -20,6 +20,7 @@ func TestParseGitPorcelain(t *testing.T) {
 		{"no commits yet", "## No commits yet on main\n?? a.go\n", gitStatus{Branch: "main", Dirty: 1}, "git main · 1 dirty"},
 		{"detached", "## HEAD (no branch)\n", gitStatus{Branch: "(detached)"}, "git (detached)"},
 		{"empty", "", gitStatus{}, ""},
+		{"branch line not first", " M x.go\n## main...origin/main [ahead 1]\n", gitStatus{Branch: "main", Dirty: 1, Ahead: 1}, "git main · 1 dirty ↑1"},
 	}
 	for _, tc := range cases {
 		got := parseGitPorcelain(tc.out)

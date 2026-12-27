@@ -28,7 +28,9 @@ func loadGitStatus(ws string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, "git", "-C", ws, "status", "--porcelain=v1", "-b").Output()
+		// core.fsmonitor=false: a wedged fsmonitor daemon would otherwise
+		// stall every refresh into the 2s timeout and blank the line.
+		out, err := exec.CommandContext(ctx, "git", "-C", ws, "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-b").Output()
 		if err != nil {
 			return gitStatusMsg{}
 		}
@@ -40,12 +42,14 @@ func loadGitStatus(ws string) tea.Cmd {
 func parseGitPorcelain(out string) gitStatus {
 	var st gitStatus
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	for i, line := range lines {
+	for _, line := range lines {
 		if line == "" {
 			continue
 		}
-		if i == 0 && strings.HasPrefix(line, "## ") {
-			st.Branch, st.Ahead, st.Behind = parseGitBranchLine(line)
+		if strings.HasPrefix(line, "## ") {
+			if st.Branch == "" {
+				st.Branch, st.Ahead, st.Behind = parseGitBranchLine(line)
+			}
 			continue
 		}
 		st.Dirty++
