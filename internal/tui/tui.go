@@ -40,6 +40,7 @@ const (
 	overlayStatus
 	overlayQuit
 	overlayRecover
+	overlayDiff
 )
 
 type pane int
@@ -146,6 +147,8 @@ type Model struct {
 	follow       bool
 	searchOn     bool
 	searchQuery  string
+	diffList     []event.Event
+	diffIdx      int
 	vcto         vctoState
 	vctoCfg      config.Config
 }
@@ -685,6 +688,19 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
+	if m.overlay == overlayDiff && !m.prefix {
+		switch key {
+		case "up", "k":
+			m.stepDiff(-1)
+			return m, nil
+		case "down", "j":
+			m.stepDiff(1)
+			return m, nil
+		case "d", "q":
+			m.overlay = overlayNone
+			return m, nil
+		}
+	}
 
 	if m.prefix {
 		m.prefix = false
@@ -742,6 +758,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if key == "d" && (m.phase == phaseRunning || m.phase == phaseDone || m.inspect) && !m.input.Focused() {
+		m.openDiff()
+		return m, nil
+	}
 	if (m.phase == phaseRunning || m.phase == phaseDone || m.inspect) && m.handleScroll(key) {
 		return m, nil
 	}
@@ -1082,6 +1102,8 @@ func (m Model) View() string {
 		return stack(body, quitOverlay(m.width))
 	case overlayRecover:
 		return stack(body, m.recoverOverlay())
+	case overlayDiff:
+		return stack(body, m.diffOverlay())
 	}
 	return body
 }
@@ -1309,6 +1331,7 @@ then:   s status  ? help  e last eval
         a toggle reflex human/auto  y approve recovery
         n new goal  q quit  esc cancel prefix
 ↑↓      scroll pane  ·  pgup/pgdn page  ·  / search log  ·  esc clear search
+d       diff viewer (latest patch; ↑↓ cycle, esc close)
 end     jump to latest (re-enables follow)
 g / G   top / latest while a run is live
 wheel   scroll  ·  live follow until you scroll up

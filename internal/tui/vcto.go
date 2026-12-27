@@ -116,6 +116,15 @@ func renderVCTO(s vctoState, width int) string {
 	if len(f.HeldClaims) > 0 {
 		b += fmt.Sprintf("  held claims  %d\n", len(f.HeldClaims))
 	}
+	if len(f.RecentMerges) > 0 {
+		b += "  recent merges\n"
+		for i, mg := range f.RecentMerges {
+			if i >= 5 {
+				break
+			}
+			b += fmt.Sprintf("    %s#%d  %s\n", mg.Repo, mg.PR, mg.At.Format("Jan 2 15:04"))
+		}
+	}
 	if !f.LinearFresh {
 		b += dimStyle.Render("  linear: stale\n")
 	}
