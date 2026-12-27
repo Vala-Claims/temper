@@ -89,6 +89,15 @@ jobs:
           mkdir -p build dist
           cp -R "build/TemperDashboard.xcarchive/Products/Applications/Temper.app" "build/Temper.app"
 
+          # Sparkle's nested helpers (Updater.app, XPC services,
+          # Autoupdate) keep ad-hoc signatures inside the SPM framework
+          # under an identity override; notarization rejects the team
+          # mismatch as Invalid. Re-sign the whole bundle tree with the
+          # Developer ID (the app's entitlements are empty, and --deep
+          # re-seals the main binary too).
+          codesign --force --deep --sign "$CODE_SIGN_IDENTITY" -o runtime \
+            --timestamp "build/Temper.app"
+
           # Verify Developer ID signature landed before notarizing.
           codesign --verify --deep --strict --verbose=2 "build/Temper.app"
           spctl -a -vv "build/Temper.app" 2>&1 | tee /tmp/spctl-before.txt || true
