@@ -3,6 +3,7 @@ package vcto
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -154,6 +155,9 @@ func reconcileMergeEvidence(ctx context.Context, profile, id string, ev prMergeE
 	defer session.Close()
 	status, err := mergeStatusDetailed(ctx, session, id)
 	if err != nil {
+		if errors.Is(err, errLinearIssueNotFound) {
+			return "no_unique_branch_issue", "branch issue not found in Linear workspace", nil
+		}
 		return "", "", err
 	}
 	reason := fmt.Sprintf("merge evidence: head=%s merge=%s mergedAt=%s review=%s checks=%d", ev.Head, ev.MergeSHA, ev.MergedAt, ev.ReviewDecision, len(ev.Checks))
@@ -190,6 +194,9 @@ func autoCloseMergedIssue(ctx context.Context, o PRDispatchOptions, ledger *Ledg
 func closeMergedIssue(ctx context.Context, caller linearToolCaller, ledger *Ledger, repo string, ev prMergeEvidence, issue string) (string, string, error) {
 	row, err := readClosureIssue(ctx, caller, issue)
 	if err != nil {
+		if errors.Is(err, errLinearIssueNotFound) {
+			return "no_unique_branch_issue", "branch issue not found in Linear workspace", nil
+		}
 		return "close_unverified", "", err
 	}
 	if row.ID != issue {

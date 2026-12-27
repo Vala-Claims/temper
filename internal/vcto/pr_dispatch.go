@@ -93,8 +93,8 @@ func (o PRDispatchOptions) validate() error {
 	if p.MaxCycles < 0 || p.MaxCycles > 10 {
 		return fmt.Errorf("max_cycles must be between 1 and 10 (0 selects the default)")
 	}
-	if p.LinearHandoff && (p.LinearTeam == "" || p.LinearOwner == "") {
-		return fmt.Errorf("linear_handoff requires linear_team and linear_owner pins")
+	if p.LinearHandoff && p.LinearTeam == "" {
+		return fmt.Errorf("linear_handoff requires the linear_team pin (linear_owner is optional)")
 	}
 	if p.RankMinSamples < 0 || p.RankWindowHours < 0 {
 		return fmt.Errorf("rank_min_samples and rank_window_hours must be non-negative")
@@ -439,6 +439,7 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 			}
 		}
 		wg.Wait()
+		anyOK := false
 		for i := range jobs {
 			d := outcomes[i]
 			if failure[i] != nil {
@@ -449,17 +450,28 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 				if firstErr == nil {
 					firstErr = fmt.Errorf("%s: %w", jobs[i].ID, failure[i])
 				}
+			} else {
+				anyOK = true
 			}
 			if err := enc.Encode(d); err != nil {
 				return err
 			}
 		}
+		// A pass with at least one completed job is not a failed pass: the
+		// errored jobs already carry state=error decisions. Only an
+		// all-error pass (e.g. broken pool/config) exits nonzero, so one
+		// poison job cannot mark the service failed every cycle.
+		if anyOK {
+			return nil
+		}
 		return firstErr
 	}
+	anyOK := false
 	for _, j := range jobs {
 		d := prDecision{Job: j.ID, Action: j.Action, Number: j.Number, Head: j.Head}
 		if reserved(j) {
 			d.State = "already_reserved"
+			anyOK = true
 		} else {
 			if err := processPRJob(ctx, o, ledger, claims, loadPool, j, &d, nil); err != nil {
 				d.State = "error"
@@ -469,6 +481,8 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 				if firstErr == nil {
 					firstErr = fmt.Errorf("%s: %w", j.ID, err)
 				}
+			} else {
+				anyOK = true
 			}
 		}
 		if err := enc.Encode(d); err != nil {
@@ -477,6 +491,9 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 		if ctx.Err() != nil {
 			break
 		}
+	}
+	if anyOK {
+		return nil
 	}
 	return firstErr
 }

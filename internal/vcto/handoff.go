@@ -90,7 +90,7 @@ func handoffPRToLinear(ctx context.Context, ledger *Ledger, caller linearToolCal
 			return row, err
 		}
 		uid, err := uuid.Parse(row.UUID)
-		if err != nil || uid.String() != row.UUID || row.ID != issue || row.TeamID != team || row.AssigneeID != owner || row.UpdatedAt.IsZero() || !row.ArchivedAt.IsZero() {
+		if err != nil || uid.String() != row.UUID || row.ID != issue || row.TeamID != team || (owner != "" && row.AssigneeID != owner) || row.UpdatedAt.IsZero() || !row.ArchivedAt.IsZero() {
 			return row, fmt.Errorf("Linear issue does not match the requested team and owner or is not active")
 		}
 		return row, nil

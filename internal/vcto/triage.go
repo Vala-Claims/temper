@@ -163,6 +163,9 @@ func readTriageTool(ctx context.Context, caller linearToolCaller, name string, a
 		return fmt.Errorf("Linear MCP %s: %w", name, err)
 	}
 	if r == nil || r.IsError {
+		if isLinearNotFound(r) {
+			return fmt.Errorf("Linear MCP %s: %w", name, errLinearIssueNotFound)
+		}
 		return fmt.Errorf("Linear MCP %s rejected the request", name)
 	}
 	var data []byte

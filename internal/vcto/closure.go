@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -234,6 +235,26 @@ func closeWithEvidence(ctx context.Context, ledger *Ledger, caller linearToolCal
 	return out, nil
 }
 
+// errLinearIssueNotFound marks a Linear read for an issue that does not
+// exist in the active workspace (e.g. a branch naming another team's
+// issue). Callers that poll on branches treat it as terminal, not as a
+// retryable error, so one foreign-branch job cannot fail every pass.
+var errLinearIssueNotFound = errors.New("linear issue not found")
+
+// isLinearNotFound reports whether an MCP error result carries Linear's
+// not-found rejection ("Could not find referenced Issue.").
+func isLinearNotFound(r *mcp.CallToolResult) bool {
+	if r == nil {
+		return false
+	}
+	for _, c := range r.Content {
+		if tc, ok := c.(*mcp.TextContent); ok && strings.Contains(tc.Text, "Could not find referenced Issue") {
+			return true
+		}
+	}
+	return false
+}
+
 func readClosureIssue(ctx context.Context, caller linearToolCaller, id string) (closureIssue, error) {
 	var row closureIssue
 	raw, err := caller.CallTool(ctx, &mcp.CallToolParams{Name: "get_issue", Arguments: map[string]any{"id": id, "fields": []string{"id", "uuid", "teamId", "status", "statusType", "assigneeId", "updatedAt", "archivedAt"}}})
@@ -241,6 +262,9 @@ func readClosureIssue(ctx context.Context, caller linearToolCaller, id string) (
 		return row, fmt.Errorf("Linear MCP get_issue: %w", err)
 	}
 	if raw == nil || raw.IsError {
+		if isLinearNotFound(raw) {
+			return row, fmt.Errorf("Linear MCP get_issue: %w", errLinearIssueNotFound)
+		}
 		return row, fmt.Errorf("Linear MCP get_issue rejected the request")
 	}
 	if err := decodeMCPResult(raw, &row); err != nil {
