@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- TemperDashboard Info.plist (VAL-5425: Sparkle keys added).
+	     Keys mirror what Xcode generated from INFOPLIST_KEY_* settings
+	     before; DT*/BuildMachineOSBuild are added by Xcode at build
+	     time. Versions expand from the MARKETING_VERSION /
+	     CURRENT_PROJECT_VERSION build settings (release workflow
+	     derives both from the dashboard-v* tag / run number). -->
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Temper</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>MacOSX</string>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>NSAccentColorName</key>
+	<string>AccentColor</string>
+	<!-- Sparkle auto-update. The public EdDSA key pairs with the
+	     SPARKLE_ED_PRIVATE_KEY Actions secret; see
+	     docs/DASHBOARD_RELEASE.md. -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/Vala-Claims/temper/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>YcSzIImfb80RjHDkSMLLoprYszb1/b1yfuizNVzjUZs=</string>
+</dict>
+</plist>

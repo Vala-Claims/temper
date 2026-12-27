@@ -147,12 +147,49 @@ jobs:
 
           echo "DMG_NAME=${DMG_NAME}" >> "$GITHUB_ENV"
 
+      # Sparkle auto-update feed (VAL-5425). generate_appcast signs the
+      # DMG enclosure with the Ed25519 private key from Actions secrets;
+      # the app verifies it against SUPublicEDKey in Info.plist. The feed
+      # is served from this release as a rolling latest-download asset
+      # (SUFeedURL in desktop/Info.plist).
+      - name: Generate Sparkle Appcast
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          if [ -z "$SPARKLE_ED_PRIVATE_KEY" ]; then
+            echo "::error::SPARKLE_ED_PRIVATE_KEY is not set. Generate an Ed25519" \
+              "keypair with Sparkle's generate_keys, export the private key" \
+              "(generate_keys -x), and store it with" \
+              "gh secret set SPARKLE_ED_PRIVATE_KEY -R $GITHUB_REPOSITORY -F <file>."
+            exit 1
+          fi
+
+          SPARKLE_VERSION=2.11.1
+          mkdir -p "$RUNNER_TEMP/sparkle"
+          curl -sL "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz" \
+            | tar -xJ -C "$RUNNER_TEMP/sparkle"
+
+          KEY_FILE="$RUNNER_TEMP/sparkle-ed25519-private.key"
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | tr -d '[:space:]' > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          mkdir -p appcast-src
+          cp dist/*.dmg appcast-src/
+          "$RUNNER_TEMP/sparkle/bin/generate_appcast" \
+            --ed-key-file "$KEY_FILE" \
+            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
+            appcast-src/
+          cp appcast-src/appcast.xml dist/appcast.xml
+          grep -q "sparkle:edSignature" dist/appcast.xml || {
+            echo "::error::generated appcast.xml has no Ed25519 signature"; exit 1; }
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/*.dmg
             dist/*.sha256
+            dist/appcast.xml
           generate_release_notes: true
           draft: false
           prerelease: false
