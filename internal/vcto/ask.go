@@ -27,17 +27,20 @@ type AskResult struct {
 
 // AskFacts is the deterministic store projection one ask consults.
 type AskFacts struct {
-	Repo         string    `json:"repo"`
-	Backlog      int       `json:"backlog_total"`
-	Completed24h int       `json:"completed_24h"`
-	OpenPRs      int       `json:"open_prs"`
-	InReview     int       `json:"in_review"`
-	InProgress   int       `json:"in_progress"`
-	Paused       []string  `json:"paused,omitempty"`
-	HeldClaims   []string  `json:"held_claims,omitempty"`
-	RecentRuns   []string  `json:"recent_runs,omitempty"`
-	LinearFresh  bool      `json:"linear_fresh"`
-	GeneratedAt  time.Time `json:"generated_at"`
+	Repo         string   `json:"repo"`
+	Backlog      int      `json:"backlog_total"`
+	Completed24h int      `json:"completed_24h"`
+	OpenPRs      int      `json:"open_prs"`
+	InReview     int      `json:"in_review"`
+	InProgress   int      `json:"in_progress"`
+	Paused       []string `json:"paused,omitempty"`
+	HeldClaims   []string `json:"held_claims,omitempty"`
+	RecentRuns   []string `json:"recent_runs,omitempty"`
+	// RecentMerges are the most recent verified merges from the journal
+	// (same source as the dashboard automation rollup), newest first.
+	RecentMerges []AutomationMerge `json:"recent_merges,omitempty"`
+	LinearFresh  bool              `json:"linear_fresh"`
+	GeneratedAt  time.Time         `json:"generated_at"`
 }
 
 // GatherAskFacts gathers the stores, then asks the configured provider to answer the
@@ -63,7 +66,9 @@ func GatherAskFacts(ctx context.Context, ledger *Ledger, scope Enrollment, now t
 	} else {
 		caveats = append(caveats, "pauses unreadable: "+err.Error())
 	}
-	if claims, err := ledger.DispatchClaims(ctx); err == nil {
+	var claims []DispatchClaim
+	if cs, err := ledger.DispatchClaims(ctx); err == nil {
+		claims = cs
 		for _, c := range claims {
 			if c.Held {
 				held := fmt.Sprintf("job %s on worker %s (repo %s, role %s, held since %s)", c.Job, c.Worker, c.Repo, c.Role, c.HeldSince.Format(time.RFC3339))
@@ -72,6 +77,11 @@ func GatherAskFacts(ctx context.Context, ledger *Ledger, scope Enrollment, now t
 		}
 	} else {
 		caveats = append(caveats, "claims unreadable: "+err.Error())
+	}
+	if snap, err := LoadAutomationSnapshot(ctx, ledger, scope, claims, now); err == nil {
+		facts.RecentMerges = snap.Merges
+	} else {
+		caveats = append(caveats, "recent merges unreadable: "+err.Error())
 	}
 	return facts, caveats, nil
 }
@@ -103,6 +113,13 @@ func ComposeAskPrompt(question string, facts AskFacts, caveats []string, runs []
 		}
 	} else {
 		b.WriteString("held claims: none\n")
+	}
+	if len(facts.RecentMerges) > 0 {
+		for _, m := range facts.RecentMerges {
+			b.WriteString(fmt.Sprintf("recent merge: %s#%d at %s (commit %s)\n", m.Repo, m.PR, m.At.Format(time.RFC3339), m.MergeCommit))
+		}
+	} else {
+		b.WriteString("recent merges: none recorded\n")
 	}
 	for _, r := range runs {
 		b.WriteString("recent run: " + r + "\n")
