@@ -1127,15 +1127,18 @@ Three opt-in policy keys link the PR lifecycle to Linear without any Linear
 write under the merge lock:
 
 1. **Handoff write (dispatch consumer).** With `"linear_handoff": true` plus
-   `"linear_team"`/`"linear_owner"` pins in the review policy, each dispatch
+   the `"linear_team"` pin in the review policy (`"linear_owner"` optional —
+   when set, the assignee must also match; unset admits any assignee in the
+   team), each dispatch
    pass links an open PR from an enrolled, same-repository builder author
    whose branch uniquely names a Linear issue: the
    issue moves to In Review with the PR attached, through the existing
    ledger-claim receipt machinery (preview passes verify read-only; failures
    surface as `handoff_failed` decisions and skip the job).
 2. **Gate verification (read-only).** With `"linear_handoff": true` plus
-   `"linear_profile"`/`"linear_team"`/`"linear_owner"` pins in the merge
-   policy, `pr-merge` requires the linked issue to already be In Review with
+   `"linear_profile"`/`"linear_team"` pins in the merge policy
+   (`"linear_owner"` optional, same semantics as above), `pr-merge` requires
+   the linked issue to already be In Review with
    this PR attached; otherwise the merge is blocked before any write. The
    gate performs no Linear mutation — a Linear outage fails closed.
 3. **Auto-close (reconcile consumer).** With `"linear_auto_close": true` in

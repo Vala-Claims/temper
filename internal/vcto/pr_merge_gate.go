@@ -295,7 +295,7 @@ var checkLinearHandoffLink = func(ctx context.Context, p PRMergePolicy, repo str
 			linked = true
 		}
 	}
-	ok := row.ID == issue && row.TeamID == p.LinearTeam && row.AssigneeID == p.LinearOwner &&
+	ok := row.ID == issue && row.TeamID == p.LinearTeam && (p.LinearOwner == "" || row.AssigneeID == p.LinearOwner) &&
 		row.ArchivedAt.IsZero() && row.StatusType == "started" &&
 		strings.EqualFold(row.Status, "In Review") && linked
 	return issue, ok, nil
@@ -395,8 +395,8 @@ func (pass *mergePass) gate(ctx context.Context, o PRMergeOptions, run ghRunner)
 	}
 	handoffState := ""
 	if p.LinearHandoff {
-		if p.LinearProfile == "" || p.LinearTeam == "" || p.LinearOwner == "" {
-			return out, fmt.Errorf("linear_handoff requires linear_profile, linear_team and linear_owner in the merge policy")
+		if p.LinearProfile == "" || p.LinearTeam == "" {
+			return out, fmt.Errorf("linear_handoff requires linear_profile and linear_team in the merge policy (linear_owner is optional)")
 		}
 		issue, linked, lerr := checkLinearHandoffLink(ctx, p, o.Repo, o.PR, gate.HeadRefName)
 		switch {

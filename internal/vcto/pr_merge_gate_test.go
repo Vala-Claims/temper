@@ -497,6 +497,9 @@ func TestStaleDeployDoesNotBlockMerge(t *testing.T) {
 func TestPRMergeGateLinearHandoff(t *testing.T) {
 	dir := t.TempDir()
 	head := strings.Repeat("a", 40)
+	head2 := strings.Repeat("b", 40)
+	viewHead := head
+	viewPR := 3
 	mergeSHA := strings.Repeat("e", 40)
 	mergeCalls := 0
 	run := func(ctx context.Context, args ...string) ([]byte, error) {
@@ -505,16 +508,16 @@ func TestPRMergeGateLinearHandoff(t *testing.T) {
 		case args[0] == "run" && args[1] == "list":
 			return []byte("[]"), nil
 		case args[0] == "pr" && args[1] == "view" && strings.Contains(joined, "mergeCommit"):
-			return []byte(`{"number":3,"state":"MERGED","headRefOid":"` + head + `","mergedAt":"2026-12-19T00:00:00Z","mergeCommit":{"oid":"` + mergeSHA + `"}}`), nil
+			return []byte(fmt.Sprintf(`{"number":%d,"state":"MERGED","headRefOid":%q,"mergedAt":"2026-12-19T00:00:00Z","mergeCommit":{"oid":%q}}`, viewPR, viewHead, mergeSHA)), nil
 		case args[0] == "pr" && args[1] == "view":
-			return []byte(fmt.Sprintf(`{"number":3,"headRefOid":%q,"headRefName":"feat/val-42","baseRefName":"main","state":"OPEN","mergeStateStatus":"CLEAN","reviewDecision":"APPROVED","mergeable":"MERGEABLE","isDraft":false,"author":{"login":"dev"}}`, head)), nil
+			return []byte(fmt.Sprintf(`{"number":%d,"headRefOid":%q,"headRefName":"feat/val-42","baseRefName":"main","state":"OPEN","mergeStateStatus":"CLEAN","reviewDecision":"APPROVED","mergeable":"MERGEABLE","isDraft":false,"author":{"login":"dev"}}`, viewPR, viewHead)), nil
 		case args[0] == "pr" && args[1] == "checks":
 			return []byte(`[{"name":"ci","bucket":"pass","state":"SUCCESS","workflow":"ci.yml"}]`), nil
 		case args[0] == "pr" && args[1] == "merge":
 			mergeCalls++
 			return []byte("merged"), nil
 		case args[0] == "api":
-			return []byte(`[[{"id":1,"commit_id":"` + head + `","state":"APPROVED","author_association":"MEMBER","submitted_at":"2026-12-19T00:00:00Z","user":{"login":"kyle","type":"User"}}]]`), nil
+			return []byte(`[[{"id":1,"commit_id":"` + viewHead + `","state":"APPROVED","author_association":"MEMBER","submitted_at":"2026-12-19T00:00:00Z","user":{"login":"kyle","type":"User"}}]]`), nil
 		}
 		return nil, fmt.Errorf("unexpected gh call: %v", args)
 	}
@@ -533,6 +536,18 @@ func TestPRMergeGateLinearHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := l.admitReview(context.Background(), report, path, "base-sha-00000000000000000000000000000000000000", "dev", "independent"); err != nil {
+		t.Fatal(err)
+	}
+	report2 := reviewReport{reviewIdentity{Version: 1, Repo: "demo/api", PR: 4, Head: head2, RunID: "run-handoff-2"}, "no_findings", nil}
+	data2, err := json.Marshal(report2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path2 := filepath.Join(dir, "report2.json")
+	if err := os.WriteFile(path2, data2, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.admitReview(context.Background(), report2, path2, "base-sha-00000000000000000000000000000000000000", "dev", "independent"); err != nil {
 		t.Fatal(err)
 	}
 	_ = l.Close()
@@ -561,9 +576,10 @@ func TestPRMergeGateLinearHandoff(t *testing.T) {
 		t.Fatalf("blocked merge attempted the write")
 	}
 
-	// Missing pins: configuration error, also before any write.
+	// Missing required pins (profile/team): configuration error, also
+	// before any write. linear_owner is optional.
 	badPins := basePolicy
-	badPins.LinearOwner = ""
+	badPins.LinearTeam = ""
 	if _, err := gateProtectedMerge(context.Background(), opts(badPins), run); err == nil || !strings.Contains(err.Error(), "linear_handoff requires") {
 		t.Fatalf("missing pins must error, got %v", err)
 	}
@@ -576,5 +592,17 @@ func TestPRMergeGateLinearHandoff(t *testing.T) {
 	merged, err := gateProtectedMerge(context.Background(), opts(basePolicy), run)
 	if err != nil || merged.State != "merged" || merged.LinearHandoff != "linked:VAL-42" || mergeCalls != 1 {
 		t.Fatalf("linked handoff: %+v %v calls=%d", merged, err, mergeCalls)
+	}
+
+	// Empty owner pin on a fresh PR/head: the full merge path executes
+	// (team-only scoping), not the already-merged shortcut.
+	viewHead = head2
+	viewPR = 4
+	noOwner := basePolicy
+	noOwner.LinearOwner = ""
+	fresh := PRMergeOptions{Repo: "demo/api", PR: 4, Head: head2, DB: db, Policy: noOwner, Apply: true}
+	merged, err = gateProtectedMerge(context.Background(), fresh, run)
+	if err != nil || merged.State != "merged" || merged.LinearHandoff != "linked:VAL-42" || mergeCalls != 2 {
+		t.Fatalf("empty owner pin fresh merge: %+v %v calls=%d", merged, err, mergeCalls)
 	}
 }

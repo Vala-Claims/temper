@@ -175,6 +175,26 @@ func (m *mutableCloseCaller) caller() linearToolCaller {
 	})
 }
 
+func TestCloseMergedIssueNotFound(t *testing.T) {
+	// A branch naming an issue from another Linear workspace: get_issue
+	// rejects with not-found. That is terminal for the job, not an error
+	// that fails every dispatch pass.
+	caller := toolCall(func(_ context.Context, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{
+			&mcp.TextContent{Text: `{"error":"invalid_request","message":"Could not find referenced Issue."}`}}}, nil
+	})
+	ledger, err := OpenLedger(context.Background(), filepath.Join(t.TempDir(), "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close()
+	ev := prMergeEvidence{Number: 4428, Merged: true, MergeSHA: strings.Repeat("a", 40)}
+	state, _, err := closeMergedIssue(context.Background(), caller, ledger, "demo/api", ev, "VA-4787")
+	if err != nil || state != "no_unique_branch_issue" {
+		t.Fatalf("not-found close: state=%q err=%v", state, err)
+	}
+}
+
 func TestCloseMergedIssue(t *testing.T) {
 	ev := prMergeEvidence{Number: 7, MergeSHA: strings.Repeat("e", 40), MergedAt: "2026-12-20T00:00:00Z",
 		MergedBy: "kyle", ReviewDecision: "APPROVED", Checks: []string{"ci: SUCCESS"}}
