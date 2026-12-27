@@ -18,8 +18,9 @@ experiment/rollback boundaries before any implementation.
   (quota/health/pause/role/repo/model), ledger claims (`ClaimAction`
   receipts), the merge gate, and per-pass `max_concurrent` reservations.
 - **Concurrency today:** one global `max_concurrent` per dispatch policy
-  (raised to 4 on the runner). The VAL-5083 residual — per-route
-  concurrency — is folded into slice 1 below.
+  (raised to 4 on the runner), with optional per-route caps layered under it
+  (slice 1, shipped). Policy files are version-snapshotted into the ledger
+  on load with `policy list`/`rollback` (slice 1, shipped).
 
 ## Safety boundaries (apply to every experiment)
 
@@ -41,7 +42,7 @@ experiment/rollback boundaries before any implementation.
 
 ## Slices, in order
 
-### 1. Per-route concurrency + policy versioning (prerequisite)
+### 1. Per-route concurrency + policy versioning (prerequisite) — shipped
 
 - `max_concurrent_by_route` in the dispatch policy: per-route caps layered
   under the global cap (a route may use less than the global pool, never

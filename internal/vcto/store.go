@@ -81,10 +81,11 @@ CREATE TABLE action_journal (scope TEXT NOT NULL, action_key TEXT NOT NULL, owne
 CREATE TABLE snapshot_history (bucket_ns INTEGER NOT NULL, scope TEXT NOT NULL, generated_ns INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (scope, bucket_ns));
 CREATE TABLE pauses (pause_scope TEXT NOT NULL, target TEXT NOT NULL, until_ns INTEGER NOT NULL, reason TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '', created_ns INTEGER NOT NULL, PRIMARY KEY (pause_scope, target));
 CREATE TABLE alert_state (scope TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, first_seen_ns INTEGER NOT NULL DEFAULT 0, last_notified_ns INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, notified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (scope, kind, subject));
-PRAGMA user_version=6;`); err != nil {
+CREATE TABLE policy_versions (file TEXT NOT NULL, version TEXT NOT NULL, content BLOB NOT NULL, first_seen_ns INTEGER NOT NULL, last_seen_ns INTEGER NOT NULL, PRIMARY KEY (file, version));
+PRAGMA user_version=7;`); err != nil {
 			return err
 		}
-	case 1, 2, 3, 4, 5, 6:
+	case 1, 2, 3, 4, 5, 6, 7:
 		var tables int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('observations','action_journal')`).Scan(&tables); err != nil {
 			return err
@@ -128,6 +129,13 @@ PRAGMA user_version=6;`); err != nil {
 				return err
 			}
 		}
+		if version < 7 {
+			// Policy snapshots let operators roll a policy file back to
+			// the exact bytes an earlier pass loaded (as a content hash).
+			if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS policy_versions (file TEXT NOT NULL, version TEXT NOT NULL, content BLOB NOT NULL, first_seen_ns INTEGER NOT NULL, last_seen_ns INTEGER NOT NULL, PRIMARY KEY (file, version));`); err != nil {
+				return err
+			}
+		}
 		if version < 5 {
 			// alert incidents are durable so a repeated scan does not
 			// re-notify and a verified recovery allows a later recurrence.
@@ -135,7 +143,7 @@ PRAGMA user_version=6;`); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=6;`); err != nil {
+		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=7;`); err != nil {
 			return err
 		}
 	default:

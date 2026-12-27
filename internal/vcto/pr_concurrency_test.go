@@ -180,9 +180,12 @@ fi
 		return decode(b.String()), err
 	}
 
-	// Concurrent independent PR jobs within the configured limits.
+	// Concurrent independent PR jobs within the configured limits. The 2s
+	// worker window must comfortably exceed second-launch latency (git
+	// worktree setup in launchDispatch) on a loaded machine; at 150ms the
+	// overlap assertion failed on unmodified code (verified by bisect).
 	stateBoth := checkpoint("state.json", job("review", 3, headA, older), job("review", 4, headB, newer))
-	ds, err := dispatch(options(stateBoth, filepath.Join(dir, "led-c.db"), 2, 150*time.Millisecond, false))
+	ds, err := dispatch(options(stateBoth, filepath.Join(dir, "led-c.db"), 2, 2*time.Second, false))
 	if err != nil || len(ds) != 2 || ds[0].State != "completed" || ds[1].State != "completed" || ds[0].Number != 3 || ds[1].Number != 4 {
 		t.Fatalf("concurrent pass: %+v %v", ds, err)
 	}
@@ -372,5 +375,29 @@ fi
 	}
 	if err := <-slowDone; err != nil {
 		t.Fatal(err)
+	}
+
+	// Per-route caps layer under the global cap: with global room for 4,
+	// review admits 1 and classify admits 0 in the same concurrent pass.
+	maxSeen.Store(0)
+	routeBefore := launches.Load()
+	classify := job("classify", 4, headB, now)
+	classify.Sources = map[string]activityValue{"draft": {State: "false"}}
+	classify.ID = classify.key("demo/api")
+	stateRoutes := checkpoint("state-routes.json", job("review", 3, headA, older), job("review", 4, headB, newer), classify)
+	routeOpts := options(stateRoutes, filepath.Join(dir, "led-routes.db"), 4, 150*time.Millisecond, false)
+	routeOpts.Policy.Routes = []string{"review", "classify"}
+	routeOpts.Policy.MaxConcurrentByRoute = map[string]int{"review": 1, "classify": 0}
+	ds, err = dispatch(routeOpts)
+	if err != nil || len(ds) != 3 {
+		t.Fatalf("route-cap pass: %+v %v", ds, err)
+	}
+	if ds[0].Action != "review" || ds[0].State != "completed" ||
+		ds[1].Action != "review" || ds[1].State != "capacity_limited" || !strings.Contains(ds[1].Reason, "route concurrency limit reached") ||
+		ds[2].Action != "classify" || ds[2].State != "capacity_limited" || !strings.Contains(ds[2].Reason, "route concurrency limit reached") {
+		t.Fatalf("per-route caps not enforced independently: %+v", ds)
+	}
+	if maxSeen.Load() != 1 || launches.Load()-routeBefore != 1 {
+		t.Fatalf("route caps leaked launches: max=%d launches=%d", maxSeen.Load(), launches.Load()-routeBefore)
 	}
 }

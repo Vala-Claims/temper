@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -29,12 +30,11 @@ func vctoPRDispatchCmd() *cobra.Command {
 				}
 			}
 			if policy != "" {
-				f, err := os.Open(policy)
+				content, err := os.ReadFile(policy)
 				if err != nil {
 					return err
 				}
-				defer f.Close()
-				d := json.NewDecoder(f)
+				d := json.NewDecoder(bytes.NewReader(content))
 				d.DisallowUnknownFields()
 				if err := d.Decode(&opts.Policy); err != nil {
 					return fmt.Errorf("decode PR policy: %w", err)
@@ -42,6 +42,7 @@ func vctoPRDispatchCmd() *cobra.Command {
 				if d.Decode(new(json.RawMessage)) != io.EOF || opts.Policy.Repo == "" || len(opts.Policy.Routes) == 0 {
 					return fmt.Errorf("expected one PR policy with repo and routes")
 				}
+				recordPolicySnapshot(cmd.Context(), opts.DB, policy, content, cmd.ErrOrStderr())
 			}
 			resolved, err := resolveSingleVCTORepo(cmd, opts.Repo)
 			if err != nil {

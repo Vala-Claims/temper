@@ -25,15 +25,22 @@ import (
 // PRPolicy is an operator allowlist, never sourced from a PR or its checkout.
 // Builders maps trusted GitHub logins to the builder identities used by dispatch.
 type PRPolicy struct {
-	Repo          string             `json:"repo"`
-	Routes        []string           `json:"routes"`
-	NotBefore     time.Time          `json:"not_before"`
-	Builders      map[string]string  `json:"builders"`
-	Models        map[string]string  `json:"models"`
-	MaxConcurrent int                `json:"max_concurrent,omitempty"`
-	SparkOrigin   string             `json:"spark_origin,omitempty"`
-	Remediation   *RemediationPolicy `json:"remediation,omitempty"`
-	MaxCycles     int                `json:"max_cycles,omitempty"`
+	Repo          string            `json:"repo"`
+	Routes        []string          `json:"routes"`
+	NotBefore     time.Time         `json:"not_before"`
+	Builders      map[string]string `json:"builders"`
+	Models        map[string]string `json:"models"`
+	MaxConcurrent int               `json:"max_concurrent,omitempty"`
+	// MaxConcurrentByRoute layers per-route caps under the global cap: a
+	// route (review, classify, ...) may hold fewer concurrent launches than
+	// the pool allows, never more. Unlisted routes are uncapped beyond the
+	// global limit; 0 disables the route's launches. Enforced at pass
+	// admission alongside the global cap (the atomic serial reservation
+	// remains the cross-scheduler backstop).
+	MaxConcurrentByRoute map[string]int     `json:"max_concurrent_by_route,omitempty"`
+	SparkOrigin          string             `json:"spark_origin,omitempty"`
+	Remediation          *RemediationPolicy `json:"remediation,omitempty"`
+	MaxCycles            int                `json:"max_cycles,omitempty"`
 	// LinearHandoff makes dispatch link the open PR to its Linear issue
 	// (In Review + PR attachment) before review work proceeds; the merge
 	// gate then verifies the link read-only. LinearAutoClose additionally
@@ -89,6 +96,14 @@ func (o PRDispatchOptions) validate() error {
 	}
 	if p.MaxConcurrent > 64 {
 		return fmt.Errorf("max_concurrent must be at most 64")
+	}
+	for route, capv := range p.MaxConcurrentByRoute {
+		if _, ok := prGoals[route]; !ok {
+			return fmt.Errorf("max_concurrent_by_route names unknown route %q", route)
+		}
+		if capv < 0 || capv > 64 {
+			return fmt.Errorf("max_concurrent_by_route[%s] must be between 0 and 64", route)
+		}
 	}
 	if p.MaxCycles < 0 || p.MaxCycles > 10 {
 		return fmt.Errorf("max_cycles must be between 1 and 10 (0 selects the default)")
@@ -406,6 +421,16 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 		if free < 0 {
 			free = 0
 		}
+		// Per-route caps count held claims for jobs in this pass (their
+		// route is known) plus launches admitted below, layered under the
+		// global capacity above.
+		heldByRoute := map[string]int{}
+		for _, j := range jobs {
+			if c, ok := claimed[j.ID]; ok && c.Held {
+				heldByRoute[j.Action]++
+			}
+		}
+		admittedByRoute := map[string]int{}
 		outcomes := make([]prDecision, len(jobs))
 		failure := make([]error, len(jobs))
 		var wg sync.WaitGroup
@@ -413,6 +438,10 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 		for i, j := range jobs {
 			if reserved(j) {
 				outcomes[i] = prDecision{Job: j.ID, Action: j.Action, Number: j.Number, Head: j.Head, State: "already_reserved"}
+				continue
+			}
+			if capv, ok := o.Policy.MaxConcurrentByRoute[j.Action]; ok && heldByRoute[j.Action]+admittedByRoute[j.Action] >= capv {
+				outcomes[i] = prDecision{Job: j.ID, Action: j.Action, Number: j.Number, Head: j.Head, State: "capacity_limited", Reason: "route concurrency limit reached"}
 				continue
 			}
 			if active >= free {
@@ -436,6 +465,7 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 			}(i, j)
 			if <-admitted {
 				active++
+				admittedByRoute[j.Action]++
 			}
 		}
 		wg.Wait()
