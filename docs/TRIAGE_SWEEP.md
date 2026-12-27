@@ -1048,11 +1048,27 @@ policy.
 
 `pr-dispatch` applies jobs within explicit limits. `max_concurrent` in the
 operator policy bounds repository-wide in-flight launches (default **1**,
-maximum 64 — runner keeps the default); each worker's `capacity` bounds its own
-parallelism; and one atomic per-PR reservation serializes all conflicting work
-for the same pull request, across any number of concurrent schedulers. The
-reservations run inside the ledger's immediate transactions on a single
-connection, so competing schedulers can never oversubscribe a limit together.
+maximum 64); each worker's `capacity` bounds its own parallelism; and one
+atomic per-PR reservation serializes all conflicting work for the same pull
+request, across any number of concurrent schedulers. The reservations run
+inside the ledger's immediate transactions on a single connection, so
+competing schedulers can never oversubscribe a limit together.
+
+Optionally, `max_concurrent_by_route` layers per-route caps under the global
+cap (`{"review": 2, "classify": 1}`): a listed route admits no more than its
+cap of concurrent launches per pass (held claims for the pass's jobs count
+first), never more than the global pool allows; `0` disables a route's
+launches. Unlisted routes are bounded by the global cap alone. The atomic
+serial reservation remains the cross-scheduler backstop.
+
+Every dispatch, merge and comment-fix policy load also snapshots the policy
+file's exact bytes into the ledger (`policy_versions`, keyed by the sha256 of
+the content, first-seen wins). `temper vcto policy list [--file <path>]`
+shows recorded versions with first/last-seen times, and
+`temper vcto policy rollback <file> <version>` (full hash or unique prefix)
+atomically rewrites the file with the stored bytes — restart the service to
+apply. Snapshotting is best-effort: a failure warns on stderr and never
+blocks a pass.
 
 Within a pass, eligible jobs are admitted oldest-observation-first (fair, so a
 quiet PR cannot starve behind a busy one) and independent PR jobs run
@@ -1068,9 +1084,8 @@ wedge the queue. Expired leases are never released while the deadline is in
 the future, so a slow but live run keeps its slot. Replays across a restart
 report `already_reserved`; the ledger remains the single state.
 
-This changes no live policy: runner still runs one active review, and raising
-`max_concurrent` is a per-repository operator decision with all trust, quota
-and pause gates unchanged.
+Raising `max_concurrent` is a per-repository operator decision with all trust,
+quota and pause gates unchanged.
 
 #### Worker performance scoring (advisory)
 

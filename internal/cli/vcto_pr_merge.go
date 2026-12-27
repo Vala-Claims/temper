@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,16 +28,16 @@ func vctoPRMergeCmd() *cobra.Command {
 			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 64<<10 {
 				return fmt.Errorf("expected a private regular merge policy (0600, up to 64 KiB)")
 			}
-			f, err := os.Open(policy)
+			content, err := os.ReadFile(policy)
 			if err != nil {
 				return err
 			}
-			defer f.Close()
-			dec := json.NewDecoder(f)
+			dec := json.NewDecoder(bytes.NewReader(content))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&o.Policy); err != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
 				return fmt.Errorf("expected one merge policy with repo, branches and allow_merge")
 			}
+			recordPolicySnapshot(cmd.Context(), o.DB, policy, content, cmd.ErrOrStderr())
 			target, err := resolveSingleVCTORepo(cmd, o.Repo)
 			if err != nil {
 				return err
