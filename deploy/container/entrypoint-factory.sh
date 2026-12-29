@@ -13,8 +13,8 @@
 #   alerts         every 5m, only if vcto/alert-policy.json exists
 #   workers health every 15m  (temper-worker-health.timer)
 #   conductor      every 30m  (temper-conductor.timer, --triage --review --once)
-#   triage sweep   hourly     (temper-triage.timer, preview — no --apply,
-#                  exactly as the shipped unit)
+#   triage sweep   hourly     (temper-triage.timer, --apply: writes
+#                  criteria/assignee/Todo; preview by running manually)
 #
 # NEVER run this alongside spark: two writers on one repository.
 set -u
@@ -185,7 +185,7 @@ while true; do
   fi
 
   if [ -n "$TRIAGE_FLAGS" ] && [ "$now" -ge "$next_triage" ]; then
-    run_pass triage-sweep temper vcto triage sweep \
+    run_pass triage-sweep temper vcto triage sweep --apply \
       --profile "$PROFILE" --config "$CFG" --db "$DB"
     next_triage=$((now + 3600))
   fi

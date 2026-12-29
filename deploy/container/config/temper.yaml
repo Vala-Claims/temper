@@ -69,10 +69,11 @@ vcto:
   # pin differed by one hex character and matched no team.
   linear_teams:
     - 801f1369-3ca8-45a1-b8ee-1ed12a12aebe
-  # Triage sweep (preview-first; the factory pass never passes --apply).
-  # default_owner james (directory-verified) applies to UNASSIGNED issues
-  # only: the sweep preserves existing assignees by design
-  # (triage_sweep.go: "move Triage→Todo for whoever owns it, don't steal").
+  # Triage sweep (hourly --apply pass in the factory; preview by running
+  # `temper vcto triage sweep` manually without --apply).
+  # default_owner james (directory-verified) is the last resort in the
+  # assignment order: existing assignee (preserved by design — "don't
+  # steal") → issue creator → default_owner.
   # One catch-all route (no project/label matcher): every swept issue in
   # the pinned team routes to this repo.
   triage:

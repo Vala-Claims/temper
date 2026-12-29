@@ -92,7 +92,8 @@ factory in-container — the container equivalent of spark's systemd user
 units (`deploy/systemd/`). A shell loop (`entrypoint-factory.sh`) runs a
 continuous PR watcher plus passes on the same cadences: merge gate 2m,
 comment-fix/pr-fix 5m, worker health 15m, conductor 30m, triage sweep
-hourly (preview), and dispatch whenever the watcher checkpoint changes.
+hourly (--apply; writes criteria, assignee, and Todo state), and
+dispatch whenever the watcher checkpoint changes.
 
 ```bash
 cd deploy/container
