@@ -26,6 +26,7 @@ func TestPRHandoff(t *testing.T) {
 		{name: "fresh revision pin (automation)", apply: true, zeroExpected: true, wantState: "linked", writes: 1},
 		{name: "already linked", apply: true, already: true, wantState: "already_linked"},
 		{name: "ambiguous branch", branch: "work/val-42-and-val-43", wantErr: "unambiguously"},
+		{name: "month-like branch token", branch: "james/val-42-signed-nov-2026-stamps", wantState: "preview"},
 		{name: "draft", draft: true, wantErr: "non-draft"},
 		{name: "stale issue", apply: true, stale: true, wantErr: "revision differs"},
 		{name: "changed head", apply: true, changed: true, wantErr: "expected head"},

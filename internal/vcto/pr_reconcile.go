@@ -35,12 +35,35 @@ type prMergeEvidence struct {
 
 var mergeBranchIssuePattern = regexp.MustCompile(`(?i)(?:^|[/_-])(VAL-[0-9]+)(?:$|[/_-])`)
 
-func mergeBranchIssue(branch string) string {
-	matches := issueRef.FindAllString(strings.ToUpper(branch), -1)
+// branchRefIDs collects the issue references a branch name carries. A
+// unique team-key pattern match (VAL-<n>, delimiter-bounded) wins over the
+// generic ref shape: branches like "val-5787-signed-nov-2026" also match
+// the generic pattern at "NOV-2026", which must not read as ambiguity.
+func branchRefIDs(branch string) map[string]string {
+	upper := strings.ToUpper(branch)
 	ids := map[string]string{}
-	for _, id := range matches {
+	for _, loc := range issueRef.FindAllStringIndex(upper, -1) {
+		id := upper[loc[0]:loc[1]]
+		if !strings.HasPrefix(id, "VAL-") {
+			continue
+		}
+		beforeOK := loc[0] == 0 || upper[loc[0]-1] == '/' || upper[loc[0]-1] == '_' || upper[loc[0]-1] == '-'
+		afterOK := loc[1] == len(upper) || upper[loc[1]] == '/' || upper[loc[1]] == '_' || upper[loc[1]] == '-'
+		if beforeOK && afterOK {
+			ids[id] = id
+		}
+	}
+	if len(ids) > 0 {
+		return ids
+	}
+	for _, id := range issueRef.FindAllString(upper, -1) {
 		ids[id] = id
 	}
+	return ids
+}
+
+func mergeBranchIssue(branch string) string {
+	ids := branchRefIDs(branch)
 	if len(ids) != 1 {
 		return ""
 	}

@@ -16,11 +16,13 @@ import (
 
 func TestMergeBranchIssue(t *testing.T) {
 	for branch, want := range map[string]string{
-		"codex/dev-793-sandbox-webhook": "DEV-793",
-		"dev/dev-817-remediate":         "DEV-817",
-		"fix-without-issue":             "",
-		"val-123-val-456":               "",
-		"VAL-123":                       "VAL-123",
+		"codex/dev-793-sandbox-webhook":         "DEV-793",
+		"dev/dev-817-remediate":                 "DEV-817",
+		"fix-without-issue":                     "",
+		"val-123-val-456":                       "",
+		"VAL-123":                               "VAL-123",
+		"james/val-5787-signed-nov-2026-stamps": "VAL-5787",
+		"val-123-nov-2026-fix":                  "VAL-123",
 	} {
 		if got := mergeBranchIssue(branch); got != want {
 			t.Errorf("branch %q: got %q want %q", branch, got, want)

@@ -71,10 +71,7 @@ func handoffPRToLinear(ctx context.Context, ledger *Ledger, caller linearToolCal
 		if p.Number != number || p.HeadRefOid != head || p.State != "OPEN" || p.IsDraft {
 			return fmt.Errorf("PR must be open, non-draft and at the expected head")
 		}
-		refs := map[string]string{}
-		for _, ref := range issueRef.FindAllString(strings.ToUpper(p.HeadRefName), -1) {
-			refs[ref] = ref
-		}
+		refs := branchRefIDs(p.HeadRefName)
 		if branchIssue(p.HeadRefName, refs) != issue {
 			return fmt.Errorf("PR branch does not identify this Linear issue unambiguously")
 		}
@@ -97,7 +94,7 @@ func handoffPRToLinear(ctx context.Context, ledger *Ledger, caller linearToolCal
 	}
 	linked := func(row handoffIssue) bool {
 		for _, a := range row.Attachments {
-			if strings.EqualFold(a.URL, out.URL) {
+			if strings.EqualFold(strings.TrimRight(a.URL, "/"), out.URL) {
 				return true
 			}
 		}
