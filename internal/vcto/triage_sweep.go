@@ -141,6 +141,7 @@ type triageIssueCtx struct {
 	StatusType                 string
 	Description                string
 	AssigneeID                 string
+	CreatorID                  string
 	CycleID                    string
 	ProjectID, ProjectName     string
 	Labels                     []string
@@ -228,7 +229,7 @@ func listTriageIssues(ctx context.Context, caller linearToolCaller, team string)
 			"team": team, "limit": 100, "orderBy": "createdAt",
 			"includeArchived": false, "includeSubTeams": false,
 			"fields": []string{"id", "uuid", "title", "teamId", "status", "statusType", "description",
-				"updatedAt", "archivedAt", "assigneeId", "cycleId", "projectId", "project", "labels"},
+				"updatedAt", "archivedAt", "assigneeId", "createdById", "cycleId", "projectId", "project", "labels"},
 		}
 		if cursor != "" {
 			args["cursor"] = cursor
@@ -261,7 +262,7 @@ func readTriagePage(ctx context.Context, caller linearToolCaller, args map[strin
 		Issues []struct {
 			ID, UUID, Title, TeamID, StatusType, Description nullableString
 			UpdatedAt, ArchivedAt                            time.Time
-			AssigneeID, CycleID, ProjectID                   nullableString
+			AssigneeID, CreatedByID, CycleID, ProjectID      nullableString
 			Project                                          json.RawMessage
 			Labels                                           json.RawMessage
 		} `json:"issues"`
@@ -279,7 +280,8 @@ func readTriagePage(ctx context.Context, caller linearToolCaller, args map[strin
 		issue := triageIssueCtx{
 			Issue: string(row.ID), UUID: string(row.UUID), TeamID: string(row.TeamID), Title: string(row.Title),
 			StatusType: string(row.StatusType), Description: string(row.Description),
-			AssigneeID: string(row.AssigneeID), CycleID: string(row.CycleID), ProjectID: string(row.ProjectID),
+			AssigneeID: string(row.AssigneeID), CreatorID: string(row.CreatedByID),
+			CycleID: string(row.CycleID), ProjectID: string(row.ProjectID),
 			UpdatedAt: row.UpdatedAt, ArchivedAt: row.ArchivedAt,
 		}
 		if len(row.Project) > 0 {
@@ -300,7 +302,9 @@ func readTriagePage(ctx context.Context, caller linearToolCaller, args map[strin
 			if json.Unmarshal(row.Labels, &labelStrs) == nil {
 				issue.Labels = labelStrs
 			} else {
-				var labelObjs []struct{ Name string `json:"name"` }
+				var labelObjs []struct {
+					Name string `json:"name"`
+				}
 				if json.Unmarshal(row.Labels, &labelObjs) == nil {
 					for _, l := range labelObjs {
 						if l.Name != "" {
@@ -390,9 +394,15 @@ func sweepPlanIssue(ctx context.Context, opts TriageSweepOptions, cfg config.VCT
 	if owner == "" {
 		entry.Blockers = append(entry.Blockers, "no owner configured")
 	}
-	// Preserve existing assignee — move Triage→Todo for whoever owns it, don't steal.
+	// Assignment order: an existing assignee is preserved (move
+	// Triage→Todo for whoever owns it, don't steal a deliberate human
+	// assignment); an unassigned issue lands on its creator (whoever
+	// filed it); creatorless issues fall back to the routed/default
+	// owner already resolved above.
 	if row.AssigneeID != "" {
 		owner = row.AssigneeID
+	} else if row.CreatorID != "" {
+		owner = row.CreatorID
 	}
 	if row.RelationsSeen && len(row.BlockedBy) > 0 {
 		entry.Blockers = append(entry.Blockers, "has blocking dependencies")
@@ -474,7 +484,9 @@ func applySweepEntry(ctx context.Context, caller linearToolCaller, ledger *Ledge
 	if entry.Estimate != 0 {
 		var estVal int
 		if json.Unmarshal(got.Estimate, &estVal) != nil {
-			var estObj struct{ Value int `json:"value"` }
+			var estObj struct {
+				Value int `json:"value"`
+			}
 			if json.Unmarshal(got.Estimate, &estObj) == nil {
 				estVal = estObj.Value
 			}

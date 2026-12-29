@@ -313,11 +313,46 @@ func TestValidateTriageConfig(t *testing.T) {
 		{"route-repo", config.VCTOTriage{Routes: []config.VCTOTriageRoute{{Repo: "nope"}}}, "OWNER/REPO"},
 		{"route-owner", config.VCTOTriage{Routes: []config.VCTOTriageRoute{{Repo: "o/r", Owner: "x"}}}, "canonical"},
 		{"route-estimate", config.VCTOTriage{Routes: []config.VCTOTriageRoute{{Repo: "o/r", Estimate: 8}}}, "one of 1, 2, 3, 5"},
-
 	}
 	for _, c := range bad {
 		if err := ValidateTriageConfig(c.cfg); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func TestSweepPlanIssueOwnerResolution(t *testing.T) {
+	const (
+		defOwner = "dddddddd-1111-2222-3333-444444444444"
+		assignee = "aaaaaaaa-1111-2222-3333-444444444444"
+		creator  = "bbbbbbbb-1111-2222-3333-444444444444"
+	)
+	cfg := config.VCTOTriage{
+		DefaultOwner: defOwner,
+		DefaultRepo:  "o/r",
+		Routes:       []config.VCTOTriageRoute{{Repo: "o/r"}},
+	}
+	plan := triageTeamPlan{Todo: "todo-state", Cycle: "cycle-1"}
+	now := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name     string
+		assignee string
+		creator  string
+		want     string
+	}{
+		{"assignee preserved over creator", assignee, creator, assignee},
+		{"creator over default", "", creator, creator},
+		{"default when neither", "", "", defOwner},
+	}
+	for _, c := range cases {
+		row := &triageIssueCtx{
+			Issue: "VAL-1", UUID: "uuid-1", TeamID: "team-1", Title: "t",
+			StatusType: "triage", AssigneeID: c.assignee, CreatorID: c.creator,
+			UpdatedAt: now,
+		}
+		entry := sweepPlanIssue(context.Background(), TriageSweepOptions{}, cfg, "team-1", plan, row, now)
+		if entry.Owner != c.want {
+			t.Errorf("%s: owner=%q want %q (blockers=%v)", c.name, entry.Owner, c.want, entry.Blockers)
 		}
 	}
 }
