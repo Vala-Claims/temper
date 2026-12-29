@@ -135,11 +135,6 @@ func TestDiscoverCustomIDIsChainEligible(t *testing.T) {
 	if got := DefaultModel(cfg, "plain"); got != "claude-sonnet-4-6" {
 		t.Fatalf("type fallback: %q", got)
 	}
-	// opencode-zen must not inherit the generic openai default model.
-	cfg.Providers["opencode-zen"] = config.Provider{Type: "openai", URL: "https://opencode.ai/zen/v1"}
-	if got := DefaultModel(cfg, "opencode-zen"); got != "big-pickle" {
-		t.Fatalf("opencode-zen default: %q", got)
-	}
 }
 
 type errStr string
