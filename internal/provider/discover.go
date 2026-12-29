@@ -403,6 +403,11 @@ func DefaultModel(cfg config.Config, id string) string {
 	if ok {
 		typ = p.Type
 	}
+	if id == "opencode-zen" {
+		// Zen is OpenAI-compatible but hosts its own catalog; the generic
+		// openai default below (gpt-4.1-mini) is not a zen model id.
+		return "big-pickle"
+	}
 	switch strings.ToLower(typ) {
 	case "omlx":
 		return "local"

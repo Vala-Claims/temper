@@ -7,12 +7,28 @@ stateful lives only inside the container.
 
 ## Scope (v1, honest limits)
 
-- **Native agent only.** The image bundles temper's built-in agent
-  (shell/read/write/patch/search/git tools). External agent CLIs
-  (omp, Claude Code, Codex, ...) are not installed — dispatches that need
-  them stay on hosts that have them.
+- **Native agent + bundled OpenCode.** The image bundles temper's built-in
+  agent (shell/read/write/patch/search/git tools) and the OpenCode CLI
+  (musl build, pinned via `OPENCODE_VERSION` in the Dockerfile), so
+  temper's existing opencode agent (`--agent opencode`) runs in-container.
+  Other external CLIs (omp, Claude Code, Codex, ...) are not installed —
+  dispatches that need them stay on hosts that have them.
+- **OpenCode models come from `.env` keys.** OpenCode reads provider env
+  keys itself — e.g. `OLLAMA_API_KEY` activates its ollama-cloud provider
+  (`--model ollama-cloud/<model>`), likewise `ANTHROPIC_API_KEY` /
+  `OPENCODE_API_KEY`. Note: OpenCode Zen (the `opencode-zen` provider
+  temper can also use directly) is a separate OpenAI-compatible gateway,
+  not the OpenCode CLI.
+- **Headless agents:** `temper run --agent opencode` uses the interactive
+  sidecar attach (it expects a human terminal running opencode) — in this
+  container use `opencode run` directly (quickstart above) or the native
+  agent. Dispatch workers on a configured host use the non-interactive
+  build path (`opencode run --auto`).
 - **Providers:** host Ollama on the Mac (via `host.docker.internal`) or a
   cloud API key from `.env`. No key is required to start the container.
+  Host Ollama must have the built-in default model (`llama3.2`) pulled, or
+  set `providers.ollama.default_model` in `config/temper.yaml` to a model
+  you have.
 - **VCTO reads work locally** (e.g. `vcto sync --cached` against the
   container's ledger). Live GitHub/Linear sync and PR dispatch need
   credentials and the Linear bridge, which are intentionally out of
@@ -34,6 +50,7 @@ docker compose build
 docker compose run --rm temper              # interactive TUI in /work
 docker compose run --rm temper version
 docker compose run --rm temper run "your goal" --plain
+docker compose run --rm --entrypoint opencode temper run --model ollama-cloud/<model> "your goal"
 ```
 
 Plain Docker (any Linux host) works identically; OrbStack is just the
@@ -44,7 +61,7 @@ usual local runtime. `docker compose up` runs the TUI attached;
 
 | Path | Purpose |
 |---|---|
-| `Dockerfile` | Multi-stage build (repo root context) → Alpine + static binary |
+| `Dockerfile` | Multi-stage build (repo root context) → Alpine + static binary + pinned OpenCode CLI (musl, arch via `TARGETARCH`) |
 | `compose.yaml` | Service, mounts, limits (1 GiB / 2 CPU / 256 pids), healthcheck (`temper version`) |
 | `config/temper.yaml` | Lightweight profile: native agent, host-first providers |
 | `.env` (ignored) | Provider keys + `TEMPER_WORKSPACE`; never committed |
