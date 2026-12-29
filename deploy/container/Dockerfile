@@ -62,6 +62,9 @@ COPY --from=build /usr/local/go /usr/local/go
 COPY --from=codex /codex-bin /usr/local/bin/codex
 COPY --from=gh /gh-bin /usr/local/bin/gh
 COPY deploy/container/entrypoint-factory.sh /usr/local/bin/temper-factory
-RUN chmod 0755 /usr/local/bin/temper-factory
+# `hermes` shim: prints the host-refreshed quota snapshot (see
+# hermes-shim.sh). The real Hermes CLI is a host macOS binary.
+COPY deploy/container/hermes-shim.sh /usr/local/bin/hermes
+RUN chmod 0755 /usr/local/bin/temper-factory /usr/local/bin/hermes
 ENV PATH="/usr/local/go/bin:${PATH}"
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/temper-factory"]

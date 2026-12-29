@@ -117,6 +117,14 @@ Requirements before first start:
   host's `~/.codex/auth.json` there. Rotation divergence applies: whichever
   Codex (host or container) refreshes first invalidates the other's
   refresh token (OpenAI reuse detection). Prefer one active consumer.
+- Codex quota comes from the host: temper execs `hermes quota status`,
+  and the image ships a shim (`hermes-shim.sh`) that prints a snapshot
+  the host's real Hermes CLI writes every 10m into `vcto/` (launchd job
+  `com.vala.temper-hermes-quota`; recreate it with the plist in git
+  history / README notes if the Mac is replaced). Temper rejects
+  snapshots ≥15m old, so a stopped host refresh fails closed to the
+  unmetered opencode worker. The host Mac must stay awake for Codex
+  dispatch eligibility (factory passes run regardless).
 - Policies in `vcto/` are reconstructed for `Vala-Claims/temper`
   (trusted login `james-see`, workers `container-opencode`/`container-codex`,
   merge/review Linear handoff with the spark team pin). **Review them

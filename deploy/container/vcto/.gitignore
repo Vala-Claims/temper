@@ -4,3 +4,4 @@
 *.db-wal
 pr-watch*.json
 policy_versions/
+hermes-quota.json
