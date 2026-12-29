@@ -412,7 +412,9 @@ func DefaultModel(cfg config.Config, id string) string {
 			return "deepseek-v4.1-flash"
 		}
 		return "llama3.2"
-	case "openai", "openrouter":
+	case "openai":
+		return "gpt-6.3-astra"
+	case "openrouter":
 		return "gpt-4.1-mini"
 	case "anthropic":
 		return "claude-sonnet-4-6"

@@ -53,7 +53,7 @@ abstracts what routing needs. The work is in configuration, not Go types:
    endpoints keep their drivers until a second vendor needs them.
 2. **Per-id default model.** `DefaultModel` (`discover.go:369`) switches on
    *type*, so a Z.AI entry (`type: openai`) wrongly defaults to
-   `gpt-4.1-mini`. Proposed: `default_model` on `config.Provider`, checked
+   `gpt-6.3-astra`. Proposed: `default_model` on `config.Provider`, checked
    before the type switch. Until then, Z.AI runs require an explicit model.
 3. **Generic OpenAI-compatible discovery.** `Discover` hand-probes known
    ids; a new provider id is usable for execution but invisible to
