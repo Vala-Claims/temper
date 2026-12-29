@@ -108,17 +108,22 @@ Requirements before first start:
   persist under `config/linear-mcp/` in the bind mount):
 
   ```bash
-  docker compose --profile factory run --rm factory \
-    temper vcto linear connect --profile work
+  docker compose --profile oauth run --rm oauth \
+    vcto linear connect --profile work
   ```
 
-  The bridge prints a Linear authorization URL (its callback port
-  22227 is loopback-only inside the container, so the browser redirect
-  cannot reach it): authorize in the browser, then paste the full
-  callback URL back into the same terminal and press Enter. Codes
-  expire within minutes; if rejected, rerun the command. Without a
-  completed bootstrap, conductor passes block on authorization until
-  their timeout (the loop continues regardless).
+  The `oauth` service uses host networking: mcp-remote's callback
+  binds 127.0.0.1:22227 in-container only (a published port alone
+  cannot reach a loopback bind — probed), so host networking puts
+  that listener on the host loopback and the browser redirect lands
+  directly (probe-verified on OrbStack; `EXPOSE 22227` documents the
+  port). Fallback without host networking: run the plain
+  `docker compose --profile factory run --rm factory temper vcto
+  linear connect --profile work` and paste the full callback URL
+  back into the same terminal when the bridge prompts. Codes expire
+  within minutes; if rejected, rerun. Without a completed bootstrap,
+  conductor passes block on authorization until their timeout (the
+  loop continues regardless).
 - Codex worker auth: `.codex-home/auth.json` (gitignored) — copy the
   host's `~/.codex/auth.json` there. Rotation divergence applies: whichever
   Codex (host or container) refreshes first invalidates the other's

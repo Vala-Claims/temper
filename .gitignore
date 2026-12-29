@@ -15,3 +15,5 @@ node_modules/
 /desktop/Core/.swiftpm/
 .hermes/
 temper.yaml
+# Container factory OAuth runtime state (live Linear tokens; never commit)
+deploy/container/config/linear-mcp/
