@@ -7,3 +7,12 @@ node_modules
 *.db
 *.db-shm
 *.db-wal
+# Container factory runtime credentials/state (bind-mounted, never baked
+# into an image layer or sent with the build context).
+deploy/container/.codex-home/
+deploy/container/.env
+deploy/container/vcto/*.db
+deploy/container/vcto/*.db-shm
+deploy/container/vcto/*.db-wal
+deploy/container/vcto/pr-watch*.json
+deploy/container/vcto/policy_versions/

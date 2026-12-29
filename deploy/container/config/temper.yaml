@@ -46,7 +46,9 @@ agents:
   codex-exec:
     type: exec
     command: codex
-    args: ["exec", "--model", "{model}", "{prompt}"]
+    # forced_login_method matches temper's typed CodexBuild (subscription
+    # auth) so the generic exec path selects the same ChatGPT login.
+    args: ["exec", "-c", "forced_login_method=\"chatgpt\"", "--model", "{model}", "{prompt}"]
 
 arbiter:
   escalation: [ollama, ollama-cloud, anthropic, openai]
