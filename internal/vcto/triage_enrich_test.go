@@ -2,6 +2,9 @@ package vcto
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -51,14 +54,46 @@ func TestParseCriteria(t *testing.T) {
 }
 
 func TestNewEnricherValidation(t *testing.T) {
-	if _, err := NewEnricher("", "m", 0); err == nil {
+	if _, err := NewEnricher("", "m", 0, ""); err == nil {
 		t.Fatal("empty url accepted")
 	}
-	if _, err := NewEnricher("https://host/v1", "", 0); err == nil {
+	if _, err := NewEnricher("https://host/v1", "", 0, ""); err == nil {
 		t.Fatal("empty model accepted")
 	}
-	if e, err := NewEnricher("https://host/v1/", "m", 0); err != nil || e.maxTokens != enrichDefaultTokens || strings.HasSuffix(e.url, "/") {
+	if e, err := NewEnricher("https://host/v1/", "m", 0, ""); err != nil || e.maxTokens != enrichDefaultTokens || strings.HasSuffix(e.url, "/") {
 		t.Fatalf("defaults: %v %v", e, err)
+	}
+}
+
+// TestCriteriaSendsAPIKey pins the argument order at the NewOpenAI call
+// site: the key must land in the Authorization header, not the provider
+// id slot. A keyless enricher must send no bearer credential.
+func TestCriteriaSendsAPIKey(t *testing.T) {
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"[\\\"alpha\\\", \\\"beta\\\"]\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	e := &Enricher{url: srv.URL, model: "m", maxTokens: 50, apiKey: "test-key"}
+	got, err := e.Criteria(context.Background(), "title", "desc", "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "alpha" {
+		t.Fatalf("criteria: %v", got)
+	}
+	if gotAuth != "Bearer test-key" {
+		t.Fatalf("authorization header: %q", gotAuth)
+	}
+	gotAuth = ""
+	e = &Enricher{url: srv.URL, model: "m", maxTokens: 50}
+	if _, err := e.Criteria(context.Background(), "title", "desc", "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "" {
+		t.Fatalf("keyless enricher sent authorization: %q", gotAuth)
 	}
 }
 

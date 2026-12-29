@@ -67,11 +67,14 @@ type VCTOTriageRoute struct {
 
 // VCTOTriageEnricher declares the OpenAI-compatible endpoint that drafts
 // acceptance criteria for sweep candidates. Keyless endpoints (like the DGX
-// Spark tailnet URL) need no further settings.
+// Spark tailnet URL) need no further settings; authenticated endpoints
+// name the environment variable holding the bearer key via APIKeyEnv
+// (the variable name only — the key itself never lives in config).
 type VCTOTriageEnricher struct {
 	URL       string `yaml:"url"`
 	Model     string `yaml:"model"`
 	MaxTokens int    `yaml:"max_tokens,omitempty"`
+	APIKeyEnv string `yaml:"api_key_env,omitempty"`
 }
 
 // VCTODecider declares the optional local decision model Temper treats as

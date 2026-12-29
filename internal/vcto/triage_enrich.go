@@ -27,25 +27,29 @@ type criterionGenerator interface {
 }
 
 // Enricher drafts acceptance criteria by consulting an OpenAI-compatible
-// generation endpoint (no credential required for the tailnet-internal
-// spark server). The model must answer with a JSON array of strings; a
-// fenced or prose-wrapped answer is extracted, never invented.
+// generation endpoint. apiKey may be empty for keyless endpoints (the
+// tailnet-internal spark server); authenticated endpoints pass the
+// bearer key resolved from the environment by the caller. The model
+// must answer with a JSON array of strings; a fenced or prose-wrapped
+// answer is extracted, never invented.
 type Enricher struct {
 	url, model string
 	maxTokens  int
+	apiKey     string
 }
 
 // NewEnricher validates and constructs the enrichment client. url is the
 // OpenAI-compatible root (e.g. https://host/v1); model is the served model
-// id; maxTokens <= 0 falls back to the default budget.
-func NewEnricher(url, model string, maxTokens int) (*Enricher, error) {
+// id; maxTokens <= 0 falls back to the default budget; apiKey "" means a
+// keyless endpoint.
+func NewEnricher(url, model string, maxTokens int, apiKey string) (*Enricher, error) {
 	if url == "" || model == "" {
 		return nil, fmt.Errorf("enricher requires url and model")
 	}
 	if maxTokens <= 0 {
 		maxTokens = enrichDefaultTokens
 	}
-	return &Enricher{url: strings.TrimRight(url, "/"), model: model, maxTokens: maxTokens}, nil
+	return &Enricher{url: strings.TrimRight(url, "/"), model: model, maxTokens: maxTokens, apiKey: apiKey}, nil
 }
 
 func enrichmentPrompt(title, description, repo string) string {
@@ -75,7 +79,7 @@ func (e *Enricher) Criteria(ctx context.Context, title, description, repo string
 			Content: enrichmentPrompt(title, description, repo),
 		}},
 	}
-	ch, err := provider.NewOpenAI("", e.url, "").Generate(ctx, req)
+	ch, err := provider.NewOpenAI("", e.url, e.apiKey).Generate(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("enrichment provider: %w", err)
 	}
