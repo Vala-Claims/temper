@@ -229,6 +229,75 @@ func TestTriageSweepApply(t *testing.T) {
 	}
 }
 
+func TestTriageSweepApplyPreflightFailureReleasesClaim(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	stale := true
+	saves := 0
+	caller := toolCall(func(_ context.Context, p *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+		switch p.Name {
+		case "list_issues":
+			return toolResult(t, map[string]any{"issues": []any{sweepRow()}, "hasNextPage": false}), nil
+		case "get_issue":
+			row := sweepRow()
+			if stale {
+				row["updatedAt"] = "2026-12-01T12:00:00Z" // revision moved since listing
+			} else if saves > 0 {
+				row["status"], row["statusType"] = "Todo", "unstarted"
+				row["assigneeId"] = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+				row["cycleId"] = "cycle-1"
+				row["estimate"] = 2
+				row["description"] = row["description"].(string) +
+					"\n\n## Acceptance criteria\n\n- the thing works\n- a test covers it"
+			}
+			return toolResult(t, row), nil
+		case "list_issue_statuses":
+			return toolResult(t, []any{map[string]any{"id": "todo-state", "type": "unstarted", "name": "Todo"}}), nil
+		case "list_cycles":
+			return toolResult(t, []any{map[string]any{
+				"id": "cycle-1", "isCurrent": true,
+				"startsAt": "2026-11-30T00:00:00Z", "endsAt": "2026-12-14T00:00:00Z",
+			}}), nil
+		case "save_issue":
+			saves++
+			return &mcp.CallToolResult{}, nil
+		}
+		t.Fatalf("unexpected tool call %s", p.Name)
+		return nil, nil
+	})
+	cfg := config.VCTOTriage{
+		DefaultOwner:    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+		DefaultEstimate: 2,
+		Routes:          []config.VCTOTriageRoute{{Repo: "Sample/app"}},
+	}
+	ledger, err := OpenLedger(context.Background(), dir+"/vcto.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close()
+	opts := TriageSweepOptions{Teams: []string{"team-uuid-1"}, Enricher: &fakeCriteria{}, Apply: true}
+
+	plan, err := sweepTriage(context.Background(), caller, opts, cfg, now, ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saves != 0 || len(plan.Issues[0].Blockers) == 0 ||
+		!strings.Contains(plan.Issues[0].Blockers[len(plan.Issues[0].Blockers)-1], "issue or routing changed") {
+		t.Fatalf("preflight pass should refuse without saving: saves=%d blockers=%v", saves, plan.Issues[0].Blockers)
+	}
+
+	// The revision is unchanged since listing, so the retry must claim
+	// again (preflight failure released the claim) and apply.
+	stale = false
+	plan, err = sweepTriage(context.Background(), caller, opts, cfg, now, ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saves != 1 || !plan.Issues[0].AppendedCriteria || len(plan.Issues[0].Blockers) != 0 {
+		t.Fatalf("retry should apply: saves=%d plan=%+v", saves, plan.Issues[0])
+	}
+}
+
 func saves2(_ *testing.T, calls []string) int {
 	n := 0
 	for _, c := range calls {

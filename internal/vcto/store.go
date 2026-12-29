@@ -232,3 +232,16 @@ func (l *Ledger) FinishAction(ctx context.Context, scope Enrollment, key, owner,
 	n, err := r.RowsAffected()
 	return n == 1, err
 }
+
+// ReleaseAction deletes an unfinished claim owned by owner so a later
+// attempt at the same revision can claim again. Safe only when the
+// caller verified nothing was written (triage preflight failures);
+// once a write may have landed the claim must be retained instead.
+func (l *Ledger) ReleaseAction(ctx context.Context, scope Enrollment, key, owner string) (bool, error) {
+	r, err := l.db.ExecContext(ctx, `DELETE FROM action_journal WHERE scope=? AND action_key=? AND owner=? AND outcome=''`, scope.key(), key, owner)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
