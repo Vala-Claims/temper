@@ -63,3 +63,28 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  # One-off interactive Linear OAuth bootstrap (`vcto linear connect`).
+  # Host networking puts mcp-remote's loopback callback listener
+  # (127.0.0.1:22227) on the host's loopback, so the browser redirect
+  # lands directly — verified on OrbStack. Needs a runtime with
+  # host networking support. See README.md ("Factory mode").
+  oauth:
+    profiles: [oauth]
+    build:
+      context: ../..
+      dockerfile: deploy/container/Dockerfile
+      target: factory
+    image: temper:factory
+    network_mode: host
+    entrypoint: ["temper"]
+    working_dir: /work
+    stdin_open: true
+    tty: true
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ${TEMPER_WORKSPACE:-../..}:/work
+      - ./config:/root/.config/temper
+      - ./vcto:/root/.config/temper/vcto

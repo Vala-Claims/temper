@@ -67,4 +67,9 @@ COPY deploy/container/entrypoint-factory.sh /usr/local/bin/temper-factory
 COPY deploy/container/hermes-shim.sh /usr/local/bin/hermes
 RUN chmod 0755 /usr/local/bin/temper-factory /usr/local/bin/hermes
 ENV PATH="/usr/local/go/bin:${PATH}"
+# mcp-remote's OAuth callback binds 127.0.0.1:22227 in-container.
+# EXPOSE documents the port. The compose `oauth` service uses host
+# networking for the one-off bootstrap so the host browser redirect
+# reaches that loopback listener directly (see README).
+EXPOSE 22227
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/temper-factory"]
