@@ -408,7 +408,8 @@ func DefaultModel(cfg config.Config, id string) string {
 		return "local"
 	case "ollama":
 		if id == "ollama-cloud" || strings.Contains(p.URL, "ollama.com") {
-			return "gpt-oss:120b"
+			// gpt-oss:120b is operator-banned (looped on trivial goals).
+			return "deepseek-v4.1-flash"
 		}
 		return "llama3.2"
 	case "openai", "openrouter":

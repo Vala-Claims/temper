@@ -135,6 +135,10 @@ func TestDiscoverCustomIDIsChainEligible(t *testing.T) {
 	if got := DefaultModel(cfg, "plain"); got != "claude-sonnet-4-6" {
 		t.Fatalf("type fallback: %q", got)
 	}
+	// Banned by operator preference: gpt-oss:120b must never be the default.
+	if got := DefaultModel(cfg, "ollama-cloud"); got != "deepseek-v4.1-flash" {
+		t.Fatalf("ollama-cloud default: %q", got)
+	}
 }
 
 type errStr string
