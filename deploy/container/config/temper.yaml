@@ -74,13 +74,20 @@ vcto:
   # only: the sweep preserves existing assignees by design
   # (triage_sweep.go: "move Triage→Todo for whoever owns it, don't steal").
   # One catch-all route (no project/label matcher): every swept issue in
-  # the pinned team routes to this repo. Enricher deliberately omitted:
-  # its client is keyless-only (provider.NewOpenAI("") in triage_enrich.go),
-  # so authenticated endpoints (Ollama Cloud) cannot serve it; issues
-  # without acceptance criteria stay blocked in Triage with the reason
-  # reported.
+  # the pinned team routes to this repo.
   triage:
     default_owner: d31c9a9c-754d-49d0-ba93-a6190430ef88
     default_repo: Vala-Claims/temper
     routes:
       - repo: Vala-Claims/temper
+    # Criteria drafting via Ollama Cloud: spark's keyless tailnet endpoint
+    # is not always available, so the enricher authenticates instead.
+    # api_key_env names the env var (key comes from .env, never this file);
+    # a named-but-unset variable fails the pass loudly.
+    enricher:
+      url: https://ollama.com/v1
+      model: deepseek-v4.1-flash
+      api_key_env: OLLAMA_API_KEY
+      # deepseek spends much of a small budget reasoning before answering;
+      # 400 default yielded mostly empty/unparseable replies in preview.
+      max_tokens: 2000

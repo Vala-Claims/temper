@@ -77,7 +77,7 @@ func vctoConductorCmd() *cobra.Command {
 					LedgerPath: opts.LedgerPath,
 				}
 				if triageCfg.Enricher != nil {
-					enricher, err := vcto.NewEnricher(triageCfg.Enricher.URL, triageCfg.Enricher.Model, triageCfg.Enricher.MaxTokens)
+					enricher, err := newTriageEnricher(*triageCfg.Enricher)
 					if err != nil {
 						return err
 					}

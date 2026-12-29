@@ -15,6 +15,21 @@ import (
 	"github.com/Vala-Claims/temper/internal/vcto"
 )
 
+// newTriageEnricher builds the sweep enricher from config, resolving
+// api_key_env to the named environment variable's value. A named but
+// unset or empty variable is a loud configuration error, never a silent
+// keyless attempt against an authenticated endpoint.
+func newTriageEnricher(cfg config.VCTOTriageEnricher) (*vcto.Enricher, error) {
+	apiKey := ""
+	if cfg.APIKeyEnv != "" {
+		apiKey = os.Getenv(cfg.APIKeyEnv)
+		if apiKey == "" {
+			return nil, fmt.Errorf("vcto.triage.enricher.api_key_env %s is not set", cfg.APIKeyEnv)
+		}
+	}
+	return vcto.NewEnricher(cfg.URL, cfg.Model, cfg.MaxTokens, apiKey)
+}
+
 func vctoTriageCmd(preview func(context.Context, string, string, string, string, string, io.Writer, *vcto.TriageAdvisor) (vcto.TriagePlan, error)) *cobra.Command {
 	var profile, team, repo, owner, db, expected string
 	var apply, decider bool
@@ -131,7 +146,7 @@ func vctoTriageSweepCmd() *cobra.Command {
 				LedgerPath: db,
 			}
 			if triageCfg.Enricher != nil {
-				enricher, err := vcto.NewEnricher(triageCfg.Enricher.URL, triageCfg.Enricher.Model, triageCfg.Enricher.MaxTokens)
+				enricher, err := newTriageEnricher(*triageCfg.Enricher)
 				if err != nil {
 					return err
 				}
