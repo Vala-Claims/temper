@@ -1,0 +1,14 @@
+{
+  "repo": "Vala-Claims/temper",
+  "authors": ["james-see"],
+  "branches": ["main"],
+  "allow_fix": true,
+  "allow_resolve": true,
+  "wait_for_ci": true,
+  "ci_timeout_minutes": 10,
+  "model": "ollama-cloud/deepseek-v4.1-flash",
+  "spark_origin": "",
+  "verify": "go vet ./...",
+  "worker": "container-opencode",
+  "commenters": ["james-see"]
+}

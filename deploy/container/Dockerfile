@@ -21,7 +21,7 @@ RUN wget -qO- "https://github.com/anomalyco/opencode/releases/download/${OPENCOD
       | tar xz -C /tmp \
  && install -m 0755 "$(find /tmp -name opencode -type f | head -n1)" /opencode-bin
 
-FROM alpine:3.21
+FROM alpine:3.21 AS lightweight
 # libstdc++: the opencode musl binary links it dynamically.
 RUN apk add --no-cache ca-certificates git libstdc++
 COPY --from=build /temper /usr/local/bin/temper
@@ -29,3 +29,39 @@ COPY --from=opencode /opencode-bin /usr/local/bin/opencode
 ENV HOME=/root
 WORKDIR /work
 ENTRYPOINT ["temper"]
+
+# Codex CLI (musl). Pinned to the host-verified version; bump deliberately.
+FROM alpine:3.21 AS codex
+ARG CODEX_TAG=rust-v0.180.0
+ARG TARGETARCH
+RUN case "${TARGETARCH}" in \
+      amd64) ARCH=x86_64 ;; \
+      arm64) ARCH=aarch64 ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && wget -qO- "https://github.com/openai/codex/releases/download/${CODEX_TAG}/codex-${ARCH}-unknown-linux-musl.tar.gz" \
+      | tar xz -C /tmp \
+ && install -m 0755 "$(find /tmp -name "codex-${ARCH}-unknown-linux-musl" -type f | head -n1)" /codex-bin
+
+# GitHub CLI. Pinned to the host-verified version; bump deliberately.
+FROM alpine:3.21 AS gh
+ARG GH_VERSION=2.108.0
+ARG TARGETARCH
+RUN wget -qO- "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${TARGETARCH}.tar.gz" \
+      | tar xz -C /tmp \
+ && install -m 0755 "$(find /tmp -path '*/bin/gh' -type f | head -n1)" /gh-bin
+
+# Factory image: the lightweight runtime plus everything spark's systemd
+# factory needs in-container — gh (PR ops), codex (worker), Node/npx (Linear
+# MCP bridge), and the Go toolchain (pr-fix/comment-fix verify scripts).
+# The entrypoint replicates the systemd timers; see
+# entrypoint-factory.sh and README.md ("Factory mode").
+FROM lightweight AS factory
+RUN apk add --no-cache nodejs npm libstdc++
+COPY --from=build /usr/local/go /usr/local/go
+COPY --from=codex /codex-bin /usr/local/bin/codex
+COPY --from=gh /gh-bin /usr/local/bin/gh
+COPY deploy/container/entrypoint-factory.sh /usr/local/bin/temper-factory
+RUN chmod 0755 /usr/local/bin/temper-factory
+ENV PATH="/usr/local/go/bin:${PATH}"
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/temper-factory"]

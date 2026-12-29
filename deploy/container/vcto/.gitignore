@@ -1,0 +1,6 @@
+# Factory ledger + watcher checkpoint are runtime state, not source.
+*.db
+*.db-shm
+*.db-wal
+pr-watch*.json
+policy_versions/

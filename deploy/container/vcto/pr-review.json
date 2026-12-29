@@ -1,0 +1,14 @@
+{
+  "repo": "Vala-Claims/temper",
+  "routes": ["review", "incremental", "classify", "investigate", "reconcile"],
+  "not_before": "2020-01-01T00:00:00Z",
+  "builders": { "james-see": "container-opencode" },
+  "models": {
+    "container-opencode": "ollama-cloud/deepseek-v4.1-flash",
+    "container-codex": "gpt-6.3-astra"
+  },
+  "max_concurrent": 2,
+  "linear_handoff": true,
+  "linear_auto_close": true,
+  "linear_team": "801f1369-3ca8-45a1-b8ee-1ed12a14aebe"
+}
