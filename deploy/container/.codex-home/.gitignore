@@ -1,0 +1,4 @@
+# Container CODEX_HOME (auth.json copied from the host Codex login).
+# Never tracked.
+*
+!.gitignore

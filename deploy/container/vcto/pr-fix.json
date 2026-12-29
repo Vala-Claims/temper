@@ -1,0 +1,13 @@
+{
+  "repo": "Vala-Claims/temper",
+  "authors": ["james-see"],
+  "reviewers": ["james-see"],
+  "agents": ["opencode-exec", "codex-exec"],
+  "verify": "go vet ./...",
+  "protected_branches": ["main"],
+  "max_fixes": 3,
+  "agent_timeout": "30m",
+  "verify_timeout": "10m",
+  "retry_after": "10m",
+  "allow_push": true
+}

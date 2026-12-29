@@ -6,6 +6,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/container/Dockerfile
+      target: lightweight
     image: temper:local
     working_dir: /work
     tty: true
@@ -23,6 +24,39 @@ services:
     mem_limit: 1g
     cpus: "2.0"
     pids_limit: 256
+    healthcheck:
+      test: ["CMD", "temper", "version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # Factory replacement for spark's systemd units: continuous PR watcher
+  # plus dispatch/merge/fix/conductor passes on the same cadences.
+  # Opt-in profile: NEVER run alongside spark (two writers, one repo).
+  # Stop this service before spark returns. See README.md ("Factory mode").
+  factory:
+    profiles: [factory]
+    build:
+      context: ../..
+      dockerfile: deploy/container/Dockerfile
+      target: factory
+    image: temper:factory
+    working_dir: /work
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TEMPER_FACTORY_REPO: ${TEMPER_FACTORY_REPO:-Vala-Claims/temper}
+    volumes:
+      - ${TEMPER_WORKSPACE:-../..}:/work
+      - ./config:/root/.config/temper
+      - ./vcto:/root/.config/temper/vcto
+      - ./.codex-home:/root/.codex
+    mem_limit: 4g
+    cpus: "4.0"
+    pids_limit: 512
     healthcheck:
       test: ["CMD", "temper", "version"]
       interval: 30s

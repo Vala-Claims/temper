@@ -84,3 +84,56 @@ docker compose run --rm temper version
 - The workspace mount is the repo you point it at — the native agent's
   shell tool runs inside the container with that mount writable. Treat
   it as running temper locally, because it is.
+
+## Factory mode (spark replacement)
+
+When spark is down, the `factory` compose service runs the whole VCTO
+factory in-container — the container equivalent of spark's systemd user
+units (`deploy/systemd/`). A shell loop (`entrypoint-factory.sh`) runs a
+continuous PR watcher plus passes on the same cadences: merge gate 2m,
+comment-fix/pr-fix 5m, worker health 15m, conductor 30m, triage sweep
+hourly (preview), and dispatch whenever the watcher checkpoint changes.
+
+```bash
+cd deploy/container
+docker compose --profile factory up -d factory
+docker compose --profile factory logs -f factory
+```
+
+Requirements before first start:
+
+- `GH_TOKEN` in `.env` (repo + workflow scopes). The loop warns and the
+  GitHub passes fail until it is set.
+- Linear OAuth profile `work`, bootstrapped interactively once (tokens
+  persist under `config/linear-mcp/` in the bind mount):
+
+  ```bash
+  docker compose --profile factory run --rm factory \
+    temper vcto linear connect --profile work
+  ```
+
+  Without it, conductor/triage passes fail fast (the loop continues).
+- Codex worker auth: `.codex-home/auth.json` (gitignored) — copy the
+  host's `~/.codex/auth.json` there. Rotation divergence applies: whichever
+  Codex (host or container) refreshes first invalidates the other's
+  refresh token (OpenAI reuse detection). Prefer one active consumer.
+- Policies in `vcto/` are reconstructed for `Vala-Claims/temper`
+  (trusted login `james-see`, workers `container-opencode`/`container-codex`,
+  merge/review Linear handoff with the spark team pin). **Review them
+  before first `--apply` start** — they were rebuilt from the policy
+  schemas and the recorded spark values, not copied from spark. Policy
+  files must be `0600`; the entrypoint tightens modes at boot. The hourly
+  triage *apply* path stays off exactly as on spark (no `vcto.triage`
+  section in the container profile; add one to enable).
+- Alerts are off until `vcto/alert-policy.json` exists (needs a Slack
+  channel target); the loop picks it up automatically when present.
+
+**Never run factory and spark at the same time** — two writers on one
+repository. Stop the factory before spark returns:
+
+```bash
+docker compose --profile factory down
+```
+
+The factory ledger (`vcto/vcto.db`) is fresh and local; spark's ledger
+stays on spark. Reconcile the two when spark returns.

@@ -35,6 +35,19 @@ agents:
   native:
     type: temper
 
+  # Factory pr-fix agents (type: exec is required by pr-fix policy
+  # validation). Distinct ids so the builtin opencode/codex agent kinds
+  # used by dispatch workers are not shadowed.
+  opencode-exec:
+    type: exec
+    command: opencode
+    args: ["run", "--auto", "--model", "{model}", "{prompt}"]
+
+  codex-exec:
+    type: exec
+    command: codex
+    args: ["exec", "--model", "{model}", "{prompt}"]
+
 arbiter:
   escalation: [ollama, ollama-cloud, anthropic, openai]
 
@@ -47,3 +60,9 @@ reflex:
     # Lightweight container default. Re-enable when the host Ollama
     # serves the judge model (set endpoint to the host gateway URL).
     enabled: false
+
+vcto:
+  # Factory conductor/triage enrollment (team UUID from the spark setup).
+  # Verify against Linear before enabling triage writes.
+  linear_teams:
+    - 801f1369-3ca8-45a1-b8ee-1ed12a14aebe
