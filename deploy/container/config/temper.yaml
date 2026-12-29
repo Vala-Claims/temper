@@ -1,0 +1,41 @@
+# Lightweight container profile: native agent only, host-first providers.
+# External agent CLIs (omp/claude/codex/...) are not bundled in the image;
+# see README.md. Secrets come from .env / environment, never this file.
+temper:
+  budget:
+    max_cost_per_task: 5.00
+  preference:
+    local_first: true
+    default_provider: ollama
+
+providers:
+  # Host Ollama on the Mac, reachable via the OrbStack host gateway.
+  ollama:
+    type: ollama
+    url: http://host.docker.internal:11434
+  # Cloud fallbacks activate only when their env key is present.
+  ollama-cloud:
+    type: ollama
+    url: https://ollama.com
+    cloud_url: https://ollama.com
+  anthropic:
+    type: anthropic
+  openai:
+    type: openai
+
+agents:
+  native:
+    type: temper
+
+arbiter:
+  escalation: [ollama, ollama-cloud, anthropic, openai]
+
+evaluator:
+  test: ""
+  compile: ""
+
+reflex:
+  judge:
+    # Lightweight container default. Re-enable when the host Ollama
+    # serves the judge model (set endpoint to the host gateway URL).
+    enabled: false

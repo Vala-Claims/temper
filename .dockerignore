@@ -1,0 +1,9 @@
+.git
+.temper
+dist
+site
+desktop
+node_modules
+*.db
+*.db-shm
+*.db-wal

@@ -1,0 +1,31 @@
+# Lightweight local temper — see README.md in this directory.
+# Build context is the repository root; the workspace mount defaults to
+# this checkout and can be retargeted via TEMPER_WORKSPACE in .env.
+services:
+  temper:
+    build:
+      context: ../..
+      dockerfile: deploy/container/Dockerfile
+    image: temper:local
+    working_dir: /work
+    tty: true
+    stdin_open: true
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      # Workspace under supervision (temper runs from /work).
+      - ${TEMPER_WORKSPACE:-../..}:/work
+      # Config + local ledgers. Bind-mounted so the container stays
+      # disposable; *.db under config/ is gitignored.
+      - ./config:/root/.config/temper
+    # Guardrails, not sizing: temper itself is a single static binary.
+    mem_limit: 1g
+    cpus: "2.0"
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "temper", "version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
