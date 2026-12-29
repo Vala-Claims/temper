@@ -64,7 +64,23 @@ reflex:
     enabled: false
 
 vcto:
-  # Factory conductor/triage enrollment (team UUID from the spark setup).
-  # Verify against Linear before enabling triage writes.
+  # Factory conductor/triage enrollment. Team UUID directory-verified
+  # 2026-12-29 (`temper vcto linear directory`); the previous spark-seeded
+  # pin differed by one hex character and matched no team.
   linear_teams:
-    - 801f1369-3ca8-45a1-b8ee-1ed12a14aebe
+    - 801f1369-3ca8-45a1-b8ee-1ed12a12aebe
+  # Triage sweep (preview-first; the factory pass never passes --apply).
+  # default_owner james (directory-verified) applies to UNASSIGNED issues
+  # only: the sweep preserves existing assignees by design
+  # (triage_sweep.go: "move Triage→Todo for whoever owns it, don't steal").
+  # One catch-all route (no project/label matcher): every swept issue in
+  # the pinned team routes to this repo. Enricher deliberately omitted:
+  # its client is keyless-only (provider.NewOpenAI("") in triage_enrich.go),
+  # so authenticated endpoints (Ollama Cloud) cannot serve it; issues
+  # without acceptance criteria stay blocked in Triage with the reason
+  # reported.
+  triage:
+    default_owner: d31c9a9c-754d-49d0-ba93-a6190430ef88
+    default_repo: Vala-Claims/temper
+    routes:
+      - repo: Vala-Claims/temper
