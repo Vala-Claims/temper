@@ -121,9 +121,10 @@ Requirements before first start:
   `docker compose --profile factory run --rm factory temper vcto
   linear connect --profile work` and paste the full callback URL
   back into the same terminal when the bridge prompts. Codes expire
-  within minutes; if rejected, rerun. Without a completed bootstrap,
-  conductor passes block on authorization until their timeout (the
-  loop continues regardless).
+  within minutes; if rejected, rerun. Without a completed bootstrap
+  the conductor pass is skipped (its bridge would otherwise wait on
+  authorization indefinitely and stall the sequential loop); all
+  other passes run normally.
 - Codex worker auth: `.codex-home/auth.json` (gitignored) — copy the
   host's `~/.codex/auth.json` there. Rotation divergence applies: whichever
   Codex (host or container) refreshes first invalidates the other's

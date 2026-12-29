@@ -49,6 +49,14 @@ if grep -qE '^[[:space:]]+triage:' "$CFG" 2>/dev/null; then
   TRIAGE_FLAGS="--triage"
 fi
 
+# Conductor's review stage needs a completed Linear bootstrap. Without
+# a token its OAuth bridge waits for authorization indefinitely, which
+# wedges the sequential loop behind the conductor pass (no done line).
+# Skip the pass until a tokens file exists; timeout is a backstop.
+has_linear_token() {
+  ls "$(dirname "$CFG")/linear-mcp/$PROFILE/mcp-remote-v1/"*_tokens.json >/dev/null 2>&1
+}
+
 # Seed the runtime worker inventory from the tracked example on first
 # boot; the health pass rewrites workers.json in place thereafter.
 if [ ! -f "$WORKERS" ] && [ -f "$VCTO/workers.example.json" ]; then
@@ -167,8 +175,12 @@ while true; do
   fi
 
   if [ "$now" -ge "$next_conductor" ]; then
-    run_pass conductor temper vcto conductor $TRIAGE_FLAGS --review --once \
-      --profile "$PROFILE" --config "$CFG" --db "$DB" --repo "$REPO"
+    if has_linear_token; then
+      run_pass conductor timeout 600 temper vcto conductor $TRIAGE_FLAGS --review --once \
+        --profile "$PROFILE" --config "$CFG" --db "$DB" --repo "$REPO"
+    else
+      log "pass conductor skipped (no Linear token; run the oauth bootstrap)"
+    fi
     next_conductor=$((now + 1800))
   fi
 
