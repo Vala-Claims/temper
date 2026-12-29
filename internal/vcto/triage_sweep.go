@@ -451,10 +451,14 @@ func applySweepEntry(ctx context.Context, caller linearToolCaller, ledger *Ledge
 	// a stale sweep plan cannot write over concurrent human edits.
 	fresh, err := readTriageIssue(ctx, caller, entry.Issue, row.TeamID)
 	if err != nil {
+		// Nothing was written; release the claim so the next pass can
+		// retry this revision instead of wedging it permanently.
+		_, _ = ledger.ReleaseAction(ctx, scope, key, "linear")
 		return fmt.Errorf("preflight could not verify issue; no update submitted: %w", err)
 	}
 	if fresh.UUID != entry.IssueUUID || !fresh.UpdatedAt.Equal(expected) || !fresh.RelationsSeen ||
 		len(fresh.BlockedBy) > 0 {
+		_, _ = ledger.ReleaseAction(ctx, scope, key, "linear")
 		return fmt.Errorf("issue or routing changed before updating; no update submitted")
 	}
 	// Linear does not offer a compare-and-swap argument. Always read back,
