@@ -19,6 +19,17 @@
 # NEVER run this alongside spark: two writers on one repository.
 set -u
 umask 077
+# Pass logs go to the container log; keep child processes off the TTY
+# color-probing path (escape junk in logs) and give them no stdin.
+export TERM=dumb
+
+# Argument passthrough: `docker compose run factory <cmd...>` execs the
+# command directly instead of starting the loop (e.g. the interactive
+# `temper vcto linear connect --profile work` OAuth bootstrap). Without
+# this, appended args were silently ignored and the loop started.
+if [ "$#" -gt 0 ]; then
+  exec "$@"
+fi
 
 REPO="${TEMPER_FACTORY_REPO:-Vala-Claims/temper}"
 PROFILE="${TEMPER_LINEAR_PROFILE:-work}"
@@ -29,6 +40,15 @@ CFG="/root/.config/temper/temper.yaml"
 WORKERS="$VCTO/workers.json"
 TICK=30
 
+# Conductor --triage and the triage sweep require a vcto.triage config
+# section; without one they fail permanently (rc=1 every pass). Gate on
+# the section's presence so the loop stays clean until triage is
+# configured. (Unquoted $TRIAGE_FLAGS expansion below is intentional.)
+TRIAGE_FLAGS=""
+if grep -qE '^[[:space:]]+triage:' "$CFG" 2>/dev/null; then
+  TRIAGE_FLAGS="--triage"
+fi
+
 log() { printf '%s [factory] %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
 
 run_pass() {
@@ -36,7 +56,7 @@ run_pass() {
   shift
   _start=$(date +%s)
   log "pass $_name start"
-  if "$@" ; then _rc=0; else _rc=$?; fi
+  if "$@" </dev/null ; then _rc=0; else _rc=$?; fi
   log "pass $_name done rc=$_rc dur=$(( $(date +%s) - _start ))s"
 }
 
@@ -76,7 +96,8 @@ watcher() {
 }
 watcher &
 WATCHER_PID=$!
-trap 'kill "$WATCHER_PID" 2>/dev/null' EXIT INT TERM
+trap 'kill "$WATCHER_PID" 2>/dev/null; exit 0' INT TERM
+trap 'kill "$WATCHER_PID" 2>/dev/null' EXIT
 
 log "factory loop start repo=$REPO profile=$PROFILE tick=${TICK}s"
 state_hash=""
@@ -140,12 +161,12 @@ while true; do
   fi
 
   if [ "$now" -ge "$next_conductor" ]; then
-    run_pass conductor temper vcto conductor --triage --review --once \
+    run_pass conductor temper vcto conductor $TRIAGE_FLAGS --review --once \
       --profile "$PROFILE" --config "$CFG" --db "$DB" --repo "$REPO"
     next_conductor=$((now + 1800))
   fi
 
-  if [ "$now" -ge "$next_triage" ]; then
+  if [ -n "$TRIAGE_FLAGS" ] && [ "$now" -ge "$next_triage" ]; then
     run_pass triage-sweep temper vcto triage sweep \
       --profile "$PROFILE" --config "$CFG" --db "$DB"
     next_triage=$((now + 3600))
