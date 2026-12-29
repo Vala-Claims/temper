@@ -459,7 +459,18 @@ func applySweepEntry(ctx context.Context, caller linearToolCaller, ledger *Ledge
 	if fresh.UUID != entry.IssueUUID || !fresh.UpdatedAt.Equal(expected) || !fresh.RelationsSeen ||
 		len(fresh.BlockedBy) > 0 {
 		_, _ = ledger.ReleaseAction(ctx, scope, key, "linear")
-		return fmt.Errorf("issue or routing changed before updating; no update submitted")
+		detail := "revision"
+		switch {
+		case fresh.UUID != entry.IssueUUID:
+			detail = "uuid"
+		case !fresh.UpdatedAt.Equal(expected):
+			detail = "updatedAt"
+		case !fresh.RelationsSeen:
+			detail = "relations unseen"
+		case len(fresh.BlockedBy) > 0:
+			detail = "blockedBy"
+		}
+		return fmt.Errorf("issue or routing changed (%s) before updating; no update submitted", detail)
 	}
 	// Linear does not offer a compare-and-swap argument. Always read back,
 	// even if save_issue times out or errors; never replay an uncertain write.
@@ -560,10 +571,13 @@ func readTriageIssue(ctx context.Context, caller linearToolCaller, issue, team s
 		Description: row.Description, UpdatedAt: row.UpdatedAt, ArchivedAt: row.ArchivedAt,
 		AssigneeID: row.AssigneeID, CycleID: row.CycleID,
 	}
-	if row.Relations == nil || row.Relations.BlockedBy == nil {
-		out.RelationsSeen = false
-	} else {
-		out.RelationsSeen = true
+	// The relations field is explicitly requested, and the tool rejects
+	// unknown field names loudly — so a nil Relations here means the
+	// issue genuinely has none (seen, nothing blocking), not that the
+	// field went missing. Treating it as unseen wedged every
+	// relationless issue at preflight permanently.
+	out.RelationsSeen = true
+	if row.Relations != nil {
 		for _, b := range row.Relations.BlockedBy {
 			out.BlockedBy = append(out.BlockedBy, strOr(b.UUID, b.ID))
 		}
