@@ -419,7 +419,7 @@ func DefaultModel(cfg config.Config, id string) string {
 	case "openai", "openrouter":
 		return "gpt-4.1-mini"
 	case "anthropic":
-		return "claude-sonnet-4-5"
+		return "claude-sonnet-4-6"
 	case "gemini":
 		return "gemini-2.5-flash"
 	default:
