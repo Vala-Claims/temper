@@ -13,6 +13,8 @@ providers:
   ollama:
     type: ollama
     url: http://host.docker.internal:11434
+    # If host Ollama lacks the built-in default model (llama3.2), pin one
+    # you have pulled, e.g.: default_model: qwen3:0.6b
   # Cloud fallbacks activate only when their env key is present.
   ollama-cloud:
     type: ollama

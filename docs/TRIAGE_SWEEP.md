@@ -277,7 +277,7 @@ temper vcto pr-dispatch --repo example/project --checkout ~/p/project \
 
 A selected worker is a proposal, not a launch. Keep the operator inventory's
 health, observation timestamp and capacity current; stale observations block
-selection. `deploy/workers.json` is an example, not a health probe. Supply
+selection. `deploy/workers.example.json` is an example, not a health probe. Supply
 `~/.config/temper/vcto/workers.json` with verified worker identities and current
 observations. An observation expires at `observed_at + valid_for_seconds` (at
 most 24 hours). Neither polling nor `workers probe` renews it. If all workers
