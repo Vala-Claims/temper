@@ -185,7 +185,7 @@ while true; do
   fi
 
   if [ -n "$TRIAGE_FLAGS" ] && [ "$now" -ge "$next_triage" ]; then
-    run_pass triage-sweep temper vcto triage sweep --apply \
+    run_pass triage-sweep timeout 900 temper vcto triage sweep --apply \
       --profile "$PROFILE" --config "$CFG" --db "$DB"
     next_triage=$((now + 3600))
   fi
