@@ -88,3 +88,6 @@ vcto:
       url: https://ollama.com/v1
       model: deepseek-v4.1-flash
       api_key_env: OLLAMA_API_KEY
+      # deepseek spends much of a small budget reasoning before answering;
+      # 400 default yielded mostly empty/unparseable replies in preview.
+      max_tokens: 2000
