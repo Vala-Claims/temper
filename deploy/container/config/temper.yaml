@@ -20,6 +20,9 @@ providers:
     type: ollama
     url: https://ollama.com
     cloud_url: https://ollama.com
+    # Operator ban: gpt-oss:120b must never be used. Pinned here so the
+    # deploy profile does not rely on the code fallback alone.
+    default_model: deepseek-v4.1-flash
   anthropic:
     type: anthropic
   openai:
