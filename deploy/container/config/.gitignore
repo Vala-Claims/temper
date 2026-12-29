@@ -1,0 +1,6 @@
+# The checked-in lightweight profile must stay tracked despite the root
+# .gitignore rule for local temper.yaml files.
+!temper.yaml
+*.db
+*.db-shm
+*.db-wal
