@@ -413,7 +413,12 @@ func DefaultModel(cfg config.Config, id string) string {
 		}
 		return "llama3.2"
 	case "openai":
-		return "gpt-6.3-astra"
+		if id == "openai" {
+			return "gpt-6.3-astra"
+		}
+		// Generic OpenAI-compatible ids (Z.AI, gateways) don't host
+		// OpenAI's catalog; require an explicit model, not a wrong id.
+		return ""
 	case "openrouter":
 		return "gpt-4.1-mini"
 	case "anthropic":

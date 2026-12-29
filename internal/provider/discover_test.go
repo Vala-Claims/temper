@@ -143,6 +143,11 @@ func TestDiscoverCustomIDIsChainEligible(t *testing.T) {
 	if got := DefaultModel(cfg, "openai"); got != "gpt-6.3-astra" {
 		t.Fatalf("openai default: %q", got)
 	}
+	// Generic openai-type ids must not inherit OpenAI's catalog default.
+	cfg.Providers["zai"] = config.Provider{Type: "openai", URL: "https://api.z.ai"}
+	if got := DefaultModel(cfg, "zai"); got != "" {
+		t.Fatalf("generic openai-type default: %q", got)
+	}
 }
 
 type errStr string
