@@ -25,7 +25,7 @@ func NewAnthropic(id, url, key string) *Anthropic {
 func (p *Anthropic) ID() string { return p.id }
 
 func (p *Anthropic) Models(_ context.Context) ([]Model, error) {
-	return []Model{{ID: "claude-sonnet-4-5"}, {ID: "claude-haiku-4-5"}}, nil
+	return []Model{{ID: "claude-sonnet-4-6"}, {ID: "claude-haiku-4-5-20251001"}}, nil
 }
 
 func (p *Anthropic) Capabilities(_ context.Context, _ Model) (Capabilities, error) {

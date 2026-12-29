@@ -132,7 +132,7 @@ func TestDiscoverCustomIDIsChainEligible(t *testing.T) {
 	}
 	// A type-keyed fallback still applies when default_model is absent.
 	cfg.Providers["plain"] = config.Provider{Type: "anthropic"}
-	if got := DefaultModel(cfg, "plain"); got != "claude-sonnet-4-5" {
+	if got := DefaultModel(cfg, "plain"); got != "claude-sonnet-4-6" {
 		t.Fatalf("type fallback: %q", got)
 	}
 	// opencode-zen must not inherit the generic openai default model.
