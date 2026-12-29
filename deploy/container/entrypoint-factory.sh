@@ -92,8 +92,13 @@ while true; do
   now=$(date +%s)
 
   # Path-triggered dispatch: state checkpoint changed since last tick.
+  # The watcher rewrites the checkpoint every poll (observed_at churn);
+  # hash with that field stripped so dispatch fires on real changes only
+  # (the semantics of spark's PathChanged unit).
+  # --refresh-quota execs the `hermes` shim, which prints the snapshot
+  # the host Hermes refreshes every 10m into the mounted vcto dir.
   if [ -f "$STATE" ]; then
-    h=$(sha256sum "$STATE" 2>/dev/null | cut -d' ' -f1)
+    h=$(sed 's/"observed_at":"[^"]*"//' "$STATE" 2>/dev/null | sha256sum | cut -d' ' -f1)
     if [ -n "$h" ] && [ "$h" != "$state_hash" ]; then
       state_hash="$h"
       run_pass pr-dispatch temper vcto pr-dispatch --refresh-quota \
