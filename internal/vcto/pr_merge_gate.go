@@ -291,7 +291,7 @@ var checkLinearHandoffLink = func(ctx context.Context, p PRMergePolicy, repo str
 	url := fmt.Sprintf("https://github.com/%s/pull/%d", repo, pr)
 	linked := false
 	for _, a := range row.Attachments {
-		if strings.EqualFold(a.URL, url) {
+		if strings.EqualFold(strings.TrimRight(a.URL, "/"), url) {
 			linked = true
 		}
 	}
