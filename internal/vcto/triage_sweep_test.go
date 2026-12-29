@@ -298,6 +298,136 @@ func TestTriageSweepApplyPreflightFailureReleasesClaim(t *testing.T) {
 	}
 }
 
+// Relationless issues come back from get_issue with no relations field at
+// all. That must read as "seen, nothing blocking", not as an unverifiable
+// preflight — the latter wedged such issues permanently.
+func TestTriageSweepApplyRelationlessIssue(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	saves := 0
+	caller := toolCall(func(_ context.Context, p *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+		row := sweepRow()
+		delete(row, "relations")
+		switch p.Name {
+		case "list_issues":
+			return toolResult(t, map[string]any{"issues": []any{row}, "hasNextPage": false}), nil
+		case "get_issue":
+			if saves > 0 {
+				row["status"], row["statusType"] = "Todo", "unstarted"
+				row["assigneeId"] = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+				row["cycleId"] = "cycle-1"
+				row["estimate"] = 2
+				row["description"] = row["description"].(string) +
+					"\n\n## Acceptance criteria\n\n- the thing works\n- a test covers it"
+			}
+			return toolResult(t, row), nil
+		case "list_issue_statuses":
+			return toolResult(t, []any{map[string]any{"id": "todo-state", "type": "unstarted", "name": "Todo"}}), nil
+		case "list_cycles":
+			return toolResult(t, []any{map[string]any{
+				"id": "cycle-1", "isCurrent": true,
+				"startsAt": "2026-11-30T00:00:00Z", "endsAt": "2026-12-14T00:00:00Z",
+			}}), nil
+		case "save_issue":
+			saves++
+			return &mcp.CallToolResult{}, nil
+		}
+		t.Fatalf("unexpected tool call %s", p.Name)
+		return nil, nil
+	})
+	cfg := config.VCTOTriage{
+		DefaultOwner:    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+		DefaultEstimate: 2,
+		Routes:          []config.VCTOTriageRoute{{Repo: "Sample/app"}},
+	}
+	ledger, err := OpenLedger(context.Background(), dir+"/vcto.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close()
+	plan, err := sweepTriage(context.Background(), caller, TriageSweepOptions{
+		Teams: []string{"team-uuid-1"}, Enricher: &fakeCriteria{}, Apply: true,
+	}, cfg, now, ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saves != 1 || !plan.Issues[0].AppendedCriteria || len(plan.Issues[0].Blockers) != 0 {
+		t.Fatalf("relationless issue should apply: saves=%d plan=%+v", saves, plan.Issues[0])
+	}
+}
+
+// A blockedBy seen only at preflight (the list tool cannot return
+// relations) must refuse the write, name the condition, and release the
+// claim so clearing the blocker lets a later pass apply.
+func TestTriageSweepApplyBlockedByReleasesClaim(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	blocked := true
+	saves := 0
+	caller := toolCall(func(_ context.Context, p *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+		switch p.Name {
+		case "list_issues":
+			return toolResult(t, map[string]any{"issues": []any{sweepRow()}, "hasNextPage": false}), nil
+		case "get_issue":
+			row := sweepRow()
+			if blocked {
+				row["relations"] = map[string]any{
+					"blockedBy": []any{map[string]any{"id": "VAL-2", "uuid": "uuid-2"}},
+				}
+			} else if saves > 0 {
+				row["status"], row["statusType"] = "Todo", "unstarted"
+				row["assigneeId"] = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+				row["cycleId"] = "cycle-1"
+				row["estimate"] = 2
+				row["description"] = row["description"].(string) +
+					"\n\n## Acceptance criteria\n\n- the thing works\n- a test covers it"
+			}
+			return toolResult(t, row), nil
+		case "list_issue_statuses":
+			return toolResult(t, []any{map[string]any{"id": "todo-state", "type": "unstarted", "name": "Todo"}}), nil
+		case "list_cycles":
+			return toolResult(t, []any{map[string]any{
+				"id": "cycle-1", "isCurrent": true,
+				"startsAt": "2026-11-30T00:00:00Z", "endsAt": "2026-12-14T00:00:00Z",
+			}}), nil
+		case "save_issue":
+			saves++
+			return &mcp.CallToolResult{}, nil
+		}
+		t.Fatalf("unexpected tool call %s", p.Name)
+		return nil, nil
+	})
+	cfg := config.VCTOTriage{
+		DefaultOwner:    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+		DefaultEstimate: 2,
+		Routes:          []config.VCTOTriageRoute{{Repo: "Sample/app"}},
+	}
+	ledger, err := OpenLedger(context.Background(), dir+"/vcto.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close()
+	opts := TriageSweepOptions{Teams: []string{"team-uuid-1"}, Enricher: &fakeCriteria{}, Apply: true}
+
+	plan, err := sweepTriage(context.Background(), caller, opts, cfg, now, ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := plan.Issues[0].Blockers[len(plan.Issues[0].Blockers)-1]
+	if saves != 0 || !strings.Contains(last, "issue or routing changed (blockedBy)") {
+		t.Fatalf("blocked preflight should refuse naming blockedBy: saves=%d blockers=%v", saves, plan.Issues[0].Blockers)
+	}
+
+	blocked = false
+	plan, err = sweepTriage(context.Background(), caller, opts, cfg, now, ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saves != 1 || len(plan.Issues[0].Blockers) != 0 {
+		t.Fatalf("unblocked retry should apply: saves=%d plan=%+v", saves, plan.Issues[0])
+	}
+}
+
 func saves2(_ *testing.T, calls []string) int {
 	n := 0
 	for _, c := range calls {
