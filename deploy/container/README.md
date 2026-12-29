@@ -16,9 +16,9 @@ stateful lives only inside the container.
 - **OpenCode models come from `.env` keys.** OpenCode reads provider env
   keys itself — e.g. `OLLAMA_API_KEY` activates its ollama-cloud provider
   (`--model ollama-cloud/<model>`), likewise `ANTHROPIC_API_KEY` /
-  `OPENCODE_API_KEY`. Note: OpenCode Zen (the `opencode-zen` provider
-  temper can also use directly) is a separate OpenAI-compatible gateway,
-  not the OpenCode CLI.
+  `OPENCODE_API_KEY`. Note: OpenCode Zen is a separate OpenAI-compatible
+  gateway (not the OpenCode CLI) and is not a shipped temper provider —
+  Ollama Cloud is the default cloud path.
 - **Headless agents:** `temper run --agent opencode` uses the interactive
   sidecar attach (it expects a human terminal running opencode) — in this
   container use `opencode run` directly (quickstart above) or the native

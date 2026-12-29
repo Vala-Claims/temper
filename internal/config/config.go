@@ -42,8 +42,8 @@ type VCTOTriage struct {
 	DefaultOwner string `yaml:"default_owner,omitempty"`
 	// DefaultEstimate is the Linear estimate written on swept issues when
 	// no route overrides it. Valid values are the fib points in use: 1-5.
-	DefaultEstimate int `yaml:"default_estimate,omitempty"`
-	DefaultRepo string `yaml:"default_repo,omitempty"`
+	DefaultEstimate int    `yaml:"default_estimate,omitempty"`
+	DefaultRepo     string `yaml:"default_repo,omitempty"`
 	// Routes map issues to a repository (and optionally override owner and
 	// estimate) by project or label. First matching route wins; the
 	// repository is what the sweep reports, it never guesses one.
@@ -355,7 +355,6 @@ func Defaults() Config {
 			"openai":       {Type: "openai"},
 			"gemini":       {Type: "gemini"},
 			"openrouter":   {Type: "openrouter"},
-			"opencode-zen": {Type: "openai", URL: "https://opencode.ai/zen/v1"},
 		},
 		Agents: map[string]Agent{
 			"native":   {Type: "temper"},
@@ -561,19 +560,6 @@ func applyEnv(cfg *Config, sources map[string]string) {
 			cfg.Providers[name] = p
 			sources["providers."+name+".api_key"] = "env:OLLAMA_API_KEY"
 		}
-	}
-	if v := os.Getenv("OPENCODE_ZEN_API_KEY"); v != "" {
-		if cfg.Providers == nil {
-			cfg.Providers = map[string]Provider{}
-		}
-		p := cfg.Providers["opencode-zen"]
-		p.Type = first(p.Type, "openai")
-		p.APIKey = v
-		if p.URL == "" {
-			p.URL = "https://opencode.ai/zen/v1"
-		}
-		cfg.Providers["opencode-zen"] = p
-		sources["providers.opencode-zen.api_key"] = "env:OPENCODE_ZEN_API_KEY"
 	}
 	if v := os.Getenv("TEMPER_JUDGE"); v != "" {
 		on := parseBoolish(v)

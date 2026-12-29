@@ -36,7 +36,7 @@ Providers:
 - OpenAI [done]
 - Anthropic [done]
 - Gemini [done]
-- OpenCode Zen [done] (`opencode-zen` registry type, `OPENCODE_ZEN_API_KEY`)
+- OpenCode Zen [opt-in] (explicit provider config only; not a shipped default — removed from built-in defaults, use Ollama Cloud instead)
 
 Reflex baseline:
 

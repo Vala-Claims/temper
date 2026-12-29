@@ -5,8 +5,8 @@ temper:
   budget:
     max_cost_per_task: 5.00
   preference:
-    local_first: true
-    default_provider: ollama
+    local_first: false
+    default_provider: ollama-cloud
 
 providers:
   # Host Ollama on the Mac, reachable via the OrbStack host gateway.
