@@ -11,7 +11,7 @@ import (
 
 func TestCatalogMergesAndSorts(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`{"models":[{"name":"llama3.2"},{"name":"gpt-oss:120b"}]}`))
+		w.Write([]byte(`{"models":[{"name":"llama3.2"},{"name":"deepseek-v4.1-flash"}]}`))
 	}))
 	t.Cleanup(srv.Close)
 	cfg := config.Defaults()
@@ -29,7 +29,7 @@ func TestCatalogMergesAndSorts(t *testing.T) {
 	}
 	// Sorted by model within the provider; the DefaultModel for ollama is
 	// llama3.2, so exactly that entry carries the default flag.
-	if got[0].Model != "gpt-oss:120b" || got[1].Model != "llama3.2" || !got[1].Default {
+	if got[0].Model != "deepseek-v4.1-flash" || got[1].Model != "llama3.2" || !got[1].Default {
 		t.Fatalf("unexpected catalog: %+v", got)
 	}
 	for _, e := range got {
