@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Host-side Hermes quota refresh for the container factory (see README.md
+  "Factory mode"). Template: replace __REPO__ with the absolute path of
+  this checkout, then install and load:
+
+    sed "s|__REPO__|$PWD|g" com.vala.temper-hermes-quota.plist \
+      > ~/Library/LaunchAgents/com.vala.temper-hermes-quota.plist
+    launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.vala.temper-hermes-quota.plist
+
+  Runs the host's real Hermes CLI every 10m and atomically writes its
+  quota JSON snapshot into the bind-mounted vcto dir, where the
+  container's `hermes` shim (hermes-shim.sh) serves it to temper.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.vala.temper-hermes-quota</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>__HERMES__ quota status --json --max-age 600 &gt; __REPO__/deploy/container/vcto/hermes-quota.json.tmp &amp;&amp; mv __REPO__/deploy/container/vcto/hermes-quota.json.tmp __REPO__/deploy/container/vcto/hermes-quota.json</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>600</integer>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
