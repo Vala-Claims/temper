@@ -27,6 +27,9 @@ providers:
     type: anthropic
   openai:
     type: openai
+    # Operator preference: Astra is the OpenAI default (gpt-4.1-mini
+    # retired). Activates only when OPENAI_API_KEY is present.
+    default_model: gpt-6.3-astra
 
 agents:
   native:

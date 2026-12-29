@@ -139,6 +139,10 @@ func TestDiscoverCustomIDIsChainEligible(t *testing.T) {
 	if got := DefaultModel(cfg, "ollama-cloud"); got != "deepseek-v4.1-flash" {
 		t.Fatalf("ollama-cloud default: %q", got)
 	}
+	// Operator preference: OpenAI default is Astra, not gpt-4.1-mini.
+	if got := DefaultModel(cfg, "openai"); got != "gpt-6.3-astra" {
+		t.Fatalf("openai default: %q", got)
+	}
 }
 
 type errStr string

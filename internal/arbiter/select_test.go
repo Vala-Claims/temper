@@ -48,7 +48,7 @@ func TestSelectIgnoresUnusableMLX(t *testing.T) {
 
 func TestSelectKeepsExplicitProvider(t *testing.T) {
 	cfg := config.Defaults()
-	d := Select(cfg, "native", "openai", "gpt-4.1-mini")
+	d := Select(cfg, "native", "openai", "gpt-6.3-astra")
 	if d.Selected.Provider != "openai" {
 		t.Fatalf("%s", d.Selected.Provider)
 	}

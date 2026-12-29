@@ -1065,7 +1065,7 @@ func alternateSidecarModel(cfg config.Config, agentID, current string) string {
 		provider.DefaultModel(cfg, "anthropic"),
 		provider.DefaultModel(cfg, "openai"),
 		provider.DefaultModel(cfg, "ollama"),
-		"gpt-4.1-mini", "claude-sonnet-4-6", "llama3.2",
+		"gpt-6.3-astra", "claude-sonnet-4-6", "llama3.2",
 	} {
 		if cand != "" && cand != current {
 			return cand
