@@ -5,3 +5,4 @@
 pr-watch*.json
 policy_versions/
 hermes-quota.json
+workers.json

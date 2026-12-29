@@ -1,0 +1,38 @@
+{
+  "workers": [
+    {
+      "id": "container-opencode",
+      "identity": "container-opencode",
+      "agent": "opencode",
+      "provider": "opencode",
+      "repos": [
+        "Vala-Claims/temper"
+      ],
+      "roles": [
+        "build",
+        "review"
+      ],
+      "capacity": 2,
+      "pause_until": "0001-01-01T00:00:00Z",
+      "quotas": null,
+      "hermes_quota_key": "opencode"
+    },
+    {
+      "id": "container-codex",
+      "identity": "container-codex",
+      "agent": "codex",
+      "provider": "openai",
+      "repos": [
+        "Vala-Claims/temper"
+      ],
+      "roles": [
+        "build",
+        "review"
+      ],
+      "capacity": 1,
+      "pause_until": "0001-01-01T00:00:00Z",
+      "quotas": null,
+      "hermes_quota_key": "openai-codex"
+    }
+  ]
+}

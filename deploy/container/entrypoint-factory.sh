@@ -49,6 +49,12 @@ if grep -qE '^[[:space:]]+triage:' "$CFG" 2>/dev/null; then
   TRIAGE_FLAGS="--triage"
 fi
 
+# Seed the runtime worker inventory from the tracked example on first
+# boot; the health pass rewrites workers.json in place thereafter.
+if [ ! -f "$WORKERS" ] && [ -f "$VCTO/workers.example.json" ]; then
+  cp "$VCTO/workers.example.json" "$WORKERS"
+fi
+
 log() { printf '%s [factory] %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
 
 run_pass() {
