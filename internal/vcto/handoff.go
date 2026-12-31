@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -39,10 +38,20 @@ type handoffPR struct {
 
 // HandoffPR previews or applies an exact-head PR link and In Review transition.
 func HandoffPR(ctx context.Context, ledger *Ledger, profile, issue, team, repo, owner string, number int, head string, expected time.Time, stderr io.Writer) (PRHandoff, error) {
+	if owner == "" {
+		return PRHandoff{}, fmt.Errorf("team and owner must be canonical Linear UUIDs")
+	}
+	return handoffWithOptionalOwner(ctx, ledger, profile, issue, team, repo, owner, number, head, expected, stderr)
+}
+
+func handoffWithOptionalOwner(ctx context.Context, ledger *Ledger, profile, issue, team, repo, owner string, number int, head string, expected time.Time, stderr io.Writer) (PRHandoff, error) {
 	if number < 1 || !gitHubHead.MatchString(head) {
 		return PRHandoff{}, fmt.Errorf("positive PR number and exact head SHA required")
 	}
-	s, err := openTriageSession(ctx, profile, issue, team, repo, owner, stderr)
+	if owner != "" && !nonzeroLinearUUID(owner) {
+		return PRHandoff{}, fmt.Errorf("team and owner must be canonical Linear UUIDs")
+	}
+	s, err := openIssueSession(ctx, profile, issue, team, repo, stderr)
 	if err != nil {
 		return PRHandoff{}, err
 	}
@@ -86,8 +95,7 @@ func handoffPRToLinear(ctx context.Context, ledger *Ledger, caller linearToolCal
 		if err != nil {
 			return row, err
 		}
-		uid, err := uuid.Parse(row.UUID)
-		if err != nil || uid.String() != row.UUID || row.ID != issue || row.TeamID != team || (owner != "" && row.AssigneeID != owner) || row.UpdatedAt.IsZero() || !row.ArchivedAt.IsZero() {
+		if !nonzeroLinearUUID(row.UUID) || row.ID != issue || row.TeamID != team || (owner != "" && row.AssigneeID != owner) || row.UpdatedAt.IsZero() || !row.ArchivedAt.IsZero() {
 			return row, fmt.Errorf("Linear issue does not match the requested team and owner or is not active")
 		}
 		return row, nil
@@ -103,6 +111,14 @@ func handoffPRToLinear(ctx context.Context, ledger *Ledger, caller linearToolCal
 	row, err := readIssue(issue)
 	if err != nil {
 		return out, err
+	}
+	// Dispatch may omit the pin. Bind the existing Linear assignee for
+	// preflight and read-back, independently of GitHub author and builder.
+	if owner == "" {
+		if !nonzeroLinearUUID(row.AssigneeID) {
+			return out, fmt.Errorf("handoff requires an existing Linear assignee UUID")
+		}
+		owner = row.AssigneeID
 	}
 	out.ExpectedUpdatedAt = row.UpdatedAt
 	if row.StatusType != "started" || (!strings.EqualFold(row.Status, "In Progress") && !strings.EqualFold(row.Status, "In Review")) {

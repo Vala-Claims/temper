@@ -48,14 +48,23 @@ func defaultTriageAskAdvisory(ctx context.Context, advisor *TriageAdvisor, title
 }
 
 func openTriageSession(ctx context.Context, profile, issue, team, repo, owner string, stderr io.Writer) (*mcp.ClientSession, error) {
+	if !canonicalUUID(owner) {
+		return nil, fmt.Errorf("team and owner must be canonical Linear UUIDs")
+	}
+	return openIssueSession(ctx, profile, issue, team, repo, stderr)
+}
+
+func nonzeroLinearUUID(id string) bool {
+	return canonicalUUID(id) && id != uuid.Nil.String()
+}
+
+// openIssueSession checks issue and team scope. Callers enforce their owner pin.
+func openIssueSession(ctx context.Context, profile, issue, team, repo string, stderr io.Writer) (*mcp.ClientSession, error) {
 	if !issueRef.MatchString(issue) || issueRef.FindString(issue) != issue {
 		return nil, fmt.Errorf("use an exact Linear issue identifier such as VAL-123")
 	}
-	for _, id := range []string{team, owner} {
-		u, e := uuid.Parse(id)
-		if e != nil || u.String() != id {
-			return nil, fmt.Errorf("team and owner must be canonical Linear UUIDs")
-		}
+	if !nonzeroLinearUUID(team) {
+		return nil, fmt.Errorf("team and owner must be canonical Linear UUIDs")
 	}
 	if _, err := Enroll([]string{repo}, []string{team}); err != nil {
 		return nil, err
