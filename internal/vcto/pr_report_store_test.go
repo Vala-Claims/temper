@@ -365,3 +365,63 @@ func TestMergeScanQueuesBoundedReviewRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewRecoverySameHeadDifferentPRs(t *testing.T) {
+	ledger, err := OpenLedger(t.Context(), filepath.Join(t.TempDir(), "vcto.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close()
+	head := strings.Repeat("a", 40)
+	now := time.Now().UTC()
+	wantJobs := map[int]string{}
+	for _, pr := range []int{3, 4} {
+		recovery, created, err := ledger.requestReviewRecovery(t.Context(), "demo/api", pr, head, "old-run", "missing durable report", now)
+		if err != nil || !created || recovery.PR != pr {
+			t.Fatalf("PR %d first recovery: %+v created=%v err=%v", pr, recovery, created, err)
+		}
+		wantJobs[pr] = reviewRecoveryJobID("demo/api", pr, head)
+		if recovery.JobID != wantJobs[pr] {
+			t.Fatalf("PR %d job=%q want %q", pr, recovery.JobID, wantJobs[pr])
+		}
+	}
+	if wantJobs[3] == wantJobs[4] {
+		t.Fatalf("different PRs share job ID %q", wantJobs[3])
+	}
+	for _, pr := range []int{3, 4, 3, 4} {
+		recovery, created, err := ledger.requestReviewRecovery(t.Context(), "demo/api", pr, head, "old-run", "missing durable report", now.Add(time.Minute))
+		if err != nil || created || recovery.JobID != wantJobs[pr] || !recovery.RequestedAt.Equal(now) {
+			t.Fatalf("PR %d replay was not idempotent: %+v created=%v err=%v", pr, recovery, created, err)
+		}
+	}
+	recoveries, err := ledger.reviewRecoveries(t.Context(), "demo/api")
+	if err != nil || len(recoveries) != 2 {
+		t.Fatalf("same-head recoveries=%+v err=%v", recoveries, err)
+	}
+	seen := map[int]bool{}
+	for _, recovery := range recoveries {
+		seen[recovery.PR] = true
+	}
+	if !seen[3] || !seen[4] {
+		t.Fatalf("missing independent recovery: %+v", recoveries)
+	}
+	checkpoint := prCheckpoint{Version: 1, Repo: "demo/api", PRs: map[int]prSnapshot{
+		3: {State: "OPEN", Head: head, Items: map[string]activityValue{"draft": {State: "false"}}},
+		4: {State: "OPEN", Head: head, Items: map[string]activityValue{"draft": {State: "false"}}},
+	}}
+	for pass := 0; pass < 2; pass++ {
+		jobs, err := ledger.reviewRecoveryJobs(t.Context(), checkpoint, map[string]DispatchClaim{}, now)
+		if err != nil || len(jobs) != 2 {
+			t.Fatalf("recovery jobs pass %d: %+v err=%v", pass+1, jobs, err)
+		}
+		got := map[int]string{}
+		for _, job := range jobs {
+			got[job.Number] = job.ID
+		}
+		for pr, want := range wantJobs {
+			if got[pr] != want {
+				t.Fatalf("recovery jobs pass %d: got %+v want %+v", pass+1, got, wantJobs)
+			}
+		}
+	}
+}

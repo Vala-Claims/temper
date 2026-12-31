@@ -24,7 +24,9 @@ type reviewRecovery struct {
 	RequestedAt time.Time `json:"requested_at"`
 }
 
-func reviewRecoveryKey(head string) string { return reviewRecoveryPrefix + head }
+func reviewRecoveryKey(repo string, pr int, head string) string {
+	return fmt.Sprintf("%s%s#%d:%s", reviewRecoveryPrefix, strings.ToLower(repo), pr, head)
+}
 
 func reviewRecoveryJobID(repo string, pr int, head string) string {
 	j := PRJob{Action: "review", Number: pr, Head: head}
@@ -65,7 +67,7 @@ func (l *Ledger) requestReviewRecovery(ctx context.Context, repo string, pr int,
 		return reviewRecovery{}, false, err
 	}
 	result, err := l.db.ExecContext(ctx, `INSERT INTO action_journal(scope,action_key,owner,lease_until_ns,outcome,created_ns,outcome_ns) VALUES (?,?,?,0,?,?,?)
-		ON CONFLICT(scope,action_key) DO NOTHING`, scope.key(), reviewRecoveryKey(head), "merge", string(data), now.UnixNano(), now.UnixNano())
+		ON CONFLICT(scope,action_key) DO NOTHING`, scope.key(), reviewRecoveryKey(repo, pr, head), "merge", string(data), now.UnixNano(), now.UnixNano())
 	if err != nil {
 		return reviewRecovery{}, false, err
 	}
@@ -77,7 +79,7 @@ func (l *Ledger) requestReviewRecovery(ctx context.Context, repo string, pr int,
 		return r, true, nil
 	}
 	var stored string
-	if err := l.db.QueryRowContext(ctx, `SELECT outcome FROM action_journal WHERE scope=? AND action_key=?`, scope.key(), reviewRecoveryKey(head)).Scan(&stored); err != nil {
+	if err := l.db.QueryRowContext(ctx, `SELECT outcome FROM action_journal WHERE scope=? AND action_key=?`, scope.key(), reviewRecoveryKey(repo, pr, head)).Scan(&stored); err != nil {
 		return reviewRecovery{}, false, err
 	}
 	storedRecovery, err := decodeReviewRecovery(stored, repo, pr, head)
