@@ -192,7 +192,7 @@ func reconcileMergeEvidence(ctx context.Context, profile, id string, ev prMergeE
 
 // dispatchHandoff is the dispatch consumer's handoff seam (a var so dispatch
 // tests can stub the Linear write).
-var dispatchHandoff = HandoffPR
+var dispatchHandoff = handoffWithOptionalOwner
 
 // autoCloseMergedIssue is the post-merge acceptance consumer: with complete
 // merge evidence (caller guarantees no missing evidence and safe checks) it

@@ -19,6 +19,7 @@ Read this before touching `temper vcto pr-*`. Update it in the same PR as any ch
 | Stage | Behavior | Limits |
 | --- | --- | --- |
 | Watch | `vcto watch-prs` records PR changes as jobs | |
+| Linear handoff | Dispatch checks the configured owner or pins the current issue assignee | Requires an assigned issue in the configured team |
 | Review, classify, investigate | Sandboxed worker writes a report | OMP on a `spark/` model only |
 | `remediate`, `conflict` | Sandboxed worker edits a local worktree | No shell, no tests, **never commits or pushes**. A run that changes nothing fails |
 | Comment fix | `vcto pr-comment-fix` can push a verified fix and resolve the thread | Only for allowlisted comment authors |
