@@ -191,8 +191,11 @@ fi
 				if d.ReportReason == "" || d.AcceptedReportPath != "" || d.FindingCount != nil {
 					t.Fatal("invalid report advanced", d)
 				}
-			} else if d.AcceptedReportPath != filepath.Join(d.Launch.Workspace, "temper-pr-report.json") || d.FindingCount == nil || *d.FindingCount != map[string]int{"findings": 1, "no_findings": 0}[tc.want] {
-				t.Fatal("missing accepted report", d)
+			} else {
+				reportRoot, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(o.DB), "reports"))
+				if err != nil || filepath.Dir(d.AcceptedReportPath) != reportRoot || filepath.Ext(d.AcceptedReportPath) != ".json" || d.FindingCount == nil || *d.FindingCount != map[string]int{"findings": 1, "no_findings": 0}[tc.want] {
+					t.Fatal("missing durable accepted report", d)
+				}
 			}
 			if data, _ := json.Marshal(d); bytes.Contains(data, []byte("private evidence")) {
 				t.Fatal("evidence leaked")

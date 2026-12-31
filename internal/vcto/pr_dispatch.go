@@ -330,7 +330,11 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 		return enc.Encode(map[string]any{"repo": o.Repo, "state": "idle", "apply": o.Apply})
 	}
 	if len(jobs) == 0 {
-		return idle()
+		if _, err := os.Lstat(o.DB); errors.Is(err, os.ErrNotExist) {
+			return idle()
+		} else if err != nil {
+			return err
+		}
 	}
 	ledger, err := OpenLedger(ctx, o.DB)
 	if err != nil {
@@ -373,9 +377,19 @@ func DispatchPRJobs(ctx context.Context, o PRDispatchOptions, out io.Writer) err
 			}
 		}
 		jobs = routed
-		if len(jobs) == 0 {
-			return idle()
+		recoveryJobs, err := ledger.reviewRecoveryJobs(ctx, checkpoint, claimed, now)
+		if err != nil {
+			return err
 		}
+		for _, j := range recoveryJobs {
+			if !seen[j.ID] && (o.Job == "" || o.Job == j.ID) {
+				seen[j.ID] = true
+				jobs = append(jobs, j)
+			}
+		}
+	}
+	if len(jobs) == 0 {
+		return idle()
 	}
 	if o.RefreshQuota {
 		if err := RefreshHermesQuota(ctx, o.HermesProfile); err != nil && o.Stderr != nil {

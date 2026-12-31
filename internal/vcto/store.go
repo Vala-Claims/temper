@@ -15,13 +15,17 @@ import (
 )
 
 // Ledger persists validated VCTO observations independently of Temper run state.
-type Ledger struct{ db *sql.DB }
+type Ledger struct {
+	db          *sql.DB
+	reportStore string
+}
 
 // OpenLedger opens or initializes a private SQLite ledger.
 func OpenLedger(ctx context.Context, path string) (*Ledger, error) {
 	if path == "" {
 		return nil, fmt.Errorf("ledger path is empty")
 	}
+	configuredPath := path
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -54,7 +58,12 @@ func OpenLedger(ctx context.Context, path string) (*Ledger, error) {
 		db.Close()
 		return nil, fmt.Errorf("initialize VCTO ledger: %w", err)
 	}
-	return &Ledger{db: db}, nil
+	reportStore, err := reviewReportStorePath(configuredPath)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Ledger{db: db, reportStore: reportStore}, nil
 }
 
 func migrateLedger(ctx context.Context, db *sql.DB) error {

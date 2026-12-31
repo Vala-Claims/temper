@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -72,10 +73,15 @@ type inlineComment struct {
 // that dispatch accepted this run, or that its contents haven't since changed.
 type reviewAdmission struct {
 	reviewIdentity
-	Path, Base, Author, Digest string
-	Reviewer                   string
-	AcceptedAt                 time.Time
-	FindingsCount              *int
+	Path          string
+	Base          string
+	Author        string
+	Digest        string
+	Reviewer      string
+	AcceptedAt    time.Time
+	FindingsCount *int
+	ContentDigest string
+	MarkdownPath  string `json:",omitempty"`
 }
 
 func reviewDigest(r reviewReport) string {
@@ -84,21 +90,52 @@ func reviewDigest(r reviewReport) string {
 }
 
 func (l *Ledger) admitReview(ctx context.Context, r reviewReport, path, base, author, reviewer string) error {
+	_, err := l.admitReviewStored(ctx, r, path, base, author, reviewer)
+	return err
+}
+
+func (l *Ledger) admitReviewStored(ctx context.Context, r reviewReport, path, base, author, reviewer string) (reviewAdmission, error) {
+	var a reviewAdmission
 	scope, err := Enroll([]string{r.Repo}, []string{"pr-publish"})
 	if err != nil {
-		return err
+		return a, err
 	}
-	path, err = filepath.Abs(path)
+	durablePath, contentDigest, err := l.persistReviewReport(path, ".json")
 	if err != nil {
-		return err
+		return a, fmt.Errorf("persist admitted review report: %w", err)
+	}
+	markdownPath := ""
+	markdownSource := filepath.Join(filepath.Dir(path), "temper-pr-report.md")
+	if _, err := os.Lstat(markdownSource); err == nil {
+		markdownPath, _, err = l.persistReviewReport(markdownSource, ".md")
+		if err != nil {
+			return a, fmt.Errorf("persist admitted review Markdown: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return a, err
 	}
 	count := len(r.Findings)
-	data, err := json.Marshal(reviewAdmission{r.reviewIdentity, path, base, author, reviewDigest(r), reviewer, time.Now().UTC(), &count})
+	a = reviewAdmission{
+		reviewIdentity: r.reviewIdentity,
+		Path:           durablePath,
+		Base:           base,
+		Author:         author,
+		Digest:         reviewDigest(r),
+		Reviewer:       reviewer,
+		AcceptedAt:     time.Now().UTC(),
+		FindingsCount:  &count,
+		ContentDigest:  contentDigest,
+		MarkdownPath:   markdownPath,
+	}
+	data, err := json.Marshal(a)
 	if err != nil {
-		return err
+		return reviewAdmission{}, err
 	}
 	_, err = l.db.ExecContext(ctx, `INSERT INTO action_journal(scope,action_key,owner,lease_until_ns,outcome,created_ns) VALUES (?,?,?,0,?,?)`, scope.key(), "review:"+r.RunID, "dispatch", string(data), time.Now().UnixNano())
-	return err
+	if err != nil {
+		return reviewAdmission{}, err
+	}
+	return a, nil
 }
 
 func (l *Ledger) acceptedReview(ctx context.Context, scope Enrollment, repo, run string) (reviewAdmission, reviewReport, error) {
@@ -111,7 +148,11 @@ func (l *Ledger) acceptedReview(ctx context.Context, scope Enrollment, repo, run
 		a.PR <= 0 || !gitHubHead.MatchString(a.Base) || !gitHubHead.MatchString(a.Head) || a.Author == "" {
 		return a, reviewReport{}, fmt.Errorf("no trusted admission for this repository and run")
 	}
-	r, status := readReviewReport(a.Path, a.reviewIdentity)
+	raw, err := l.readDurableReviewReport(a)
+	if err != nil {
+		return a, reviewReport{}, fmt.Errorf("accepted report missing or changed: %w", err)
+	}
+	r, status := parseReviewReport(raw, a.reviewIdentity)
 	if status != "findings" || reviewDigest(r) != a.Digest {
 		return a, reviewReport{}, fmt.Errorf("accepted report missing or changed")
 	}
@@ -120,6 +161,7 @@ func (l *Ledger) acceptedReview(ctx context.Context, scope Enrollment, repo, run
 
 // Never initialize, migrate or clean up a ledger as a side effect of preview.
 func publicationLedger(path string, apply bool) (*Ledger, error) {
+	configuredPath := path
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -137,7 +179,12 @@ func publicationLedger(path string, apply bool) (*Ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Ledger{db: db}, nil
+	reportStore, err := reviewReportStorePath(configuredPath)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Ledger{db: db, reportStore: reportStore}, nil
 }
 
 func newInlineComment(id reviewIdentity, f reviewFinding) inlineComment {
@@ -166,7 +213,8 @@ func PublishPRFinding(ctx context.Context, o PRPublishOptions) (PRPublication, e
 	if err != nil {
 		return out, err
 	}
-	if _, _, err := dispatchCheckout(ctx, o.Checkout, o.Repo); err != nil {
+	root, _, err := dispatchCheckout(ctx, o.Checkout, o.Repo)
+	if err != nil {
 		return out, err
 	}
 	l, err := publicationLedger(o.DB, o.Apply)
@@ -211,7 +259,7 @@ func PublishPRFinding(ctx context.Context, o PRPublishOptions) (PRPublication, e
 	}
 	// An incremental delta can include lines absent from the actual PR diff.
 	job := prsandbox.Job{Action: "review", Base: a.Base, Head: a.Head}
-	if !job.ReviewLocations(ctx, filepath.Dir(a.Path), locations) {
+	if !job.ReviewLocations(ctx, root, locations) {
 		return PRPublication{}, fmt.Errorf("cannot verify added lines against the full PR diff")
 	}
 	if err := a.verifyTarget(ctx, p.Publisher); err != nil {
