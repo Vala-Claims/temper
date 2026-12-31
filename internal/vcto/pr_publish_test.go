@@ -131,7 +131,9 @@ esac
 		t.Run(mode, func(t *testing.T) {
 			// A separate copy of the admission only, with no previous claims.
 			opts := o
-			opts.DB = filepath.Join(t.TempDir(), "ledger.db")
+			// A ledger backup and its content-addressed report store form one
+			// configured state directory; keep the copy beside that store.
+			opts.DB = filepath.Join(filepath.Dir(o.DB), "ledger-"+strings.ReplaceAll(mode, " ", "-")+".db")
 			original, err := os.ReadFile(o.DB)
 			if err != nil {
 				t.Fatal(err)

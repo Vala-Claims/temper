@@ -472,7 +472,8 @@ Check `report_status` independently of `state: completed`:
 
 - `findings` or `no_findings`: the entire report matched this run, the pinned
   diff and a fresh GitHub target check. `accepted_report_path` points to the
-  JSON in the job worktree; `finding_count` is zero only for `no_findings`.
+  admitted JSON in the durable report store; `finding_count` is zero only for
+  `no_findings`.
 - `missing`: no JSON file, even if Markdown exists.
 - `invalid`: unsafe, oversized, malformed or mismatched evidence, any bad
   location, or a changed or unverifiable target. `report_reason` explains
@@ -486,12 +487,23 @@ findings; the repaired report is re-admitted under the same identity. If no
 valid findings remain, one bounded worker retry is attempted with a repair
 prompt, and a still-invalid report remains blocked/escalated for inspection.
 
+Admission copies the JSON and any optional Markdown into a content-addressed
+store named by the raw SHA-256 digest, with a `0700` directory and `0600`
+regular files. With a custom `--db`, the store is `reports/` beside that
+ledger. With the historical relative default `.temper/vcto.db`, it is
+`${XDG_STATE_HOME}/temper/vcto/reports`, or
+`~/.local/state/temper/vcto/reports` when `XDG_STATE_HOME` is unset. The store
+must resolve outside every Git repository and worktree. After admission, merge,
+publication and recheck readers use only this durable copy; pruning the job
+worktree does not remove or invalidate review evidence.
+
 #### Publish one inline finding (separate opt-in)
 
 `pr-dispatch` never posts review comments. For new `findings` runs, the
-controller records the validated report digest, identity, path, base and author
-in the private dispatch ledger. Keep that ledger and worktree together. Old
-reports without a controller receipt cannot be published by pointing at a file.
+controller records the validated report digest, identity, durable path, base
+and author in the private dispatch ledger. Keep that ledger and its sibling
+report store together when backing up or restoring state. Old reports without
+a controller receipt cannot be published by pointing at a file.
 
 Create a **separate**, operator-owned `0600` policy outside the checkout, e.g.
 `~/.config/temper/vcto/pr-publish.json`. Use the exact repository, lowercase
@@ -846,7 +858,8 @@ temper vcto pr-merge --repo example/service --pr 42 --head "$HEAD_SHA" \\
 The report shows the composed gate: GitHub readiness (`ready`, blockers, current
 head approvals), the base branch against the exact allowlist, any repository
 pause, and the independent review evidence (`independent_review`: `clean`,
-`findings`, `stale` or `missing` with the reviewer). Evidence is the newest
+`findings`, `stale`, `missing` or `unavailable` with the reviewer). Evidence is
+the newest
 controller-admitted review or recheck outcome for the PR: review and recheck
 runs now journal clean (`no_findings`) outcomes too, so a clean independent
 review at the exact head is positive evidence. Anything less — findings still
@@ -875,6 +888,19 @@ and refreshes recent runs. A pending or running deploy, unavailable status,
 or incomplete active-run listing blocks the write, even with admin override.
 A deployment that has been queued or running for more than two hours is
 abandoned rather than in progress, and never blocks a merge.
+
+If the current head's admitted report is missing, unsafe or corrupt in the
+durable store, preview reports `independent_review: "unavailable"` and
+`review_recovery: "required"` without writing. `--open --apply` instead records
+one bounded fresh-review request for that head and reports its stable job ID in
+`review_recovery`. The next `pr-dispatch` pass whose policy allows `review`
+synthesizes that full-review job even when the watch checkpoint has no new
+event; it does not write the checkpoint. Repeated merge scans reuse the same
+request and job ID. After the recovery attempt, another lost or corrupt report
+at the same head remains blocked for operator inspection rather than starting
+an unbounded review loop. Legacy ledger rows that point into an old worktree
+follow this same recovery path; Temper never re-reads that old path as merge
+evidence.
 
 Use the same private ledger for all scanners and pinned `pr-merge --apply`
 commands. They share a per-repository `merge-lock` for the whole pass. A

@@ -63,7 +63,7 @@ func gateOpenMerges(ctx context.Context, o OpenMergeOptions, run ghRunner) (repo
 		if h.Number < 1 || h.State != "OPEN" || h.IsDraft || !gitHubHead.MatchString(h.HeadRefOid) || h.BaseRefName == "" {
 			continue
 		}
-		opts := PRMergeOptions{Repo: o.Repo, DB: o.DB, Head: h.HeadRefOid, PR: h.Number, Policy: o.Policy, Bots: o.Bots}
+		opts := PRMergeOptions{Repo: o.Repo, DB: o.DB, Head: h.HeadRefOid, PR: h.Number, Policy: o.Policy, Bots: o.Bots, requeueReview: o.Apply}
 		preview, err := pass.gate(ctx, opts, run)
 		if err != nil {
 			reports = append(reports, PRMergeReport{Repo: o.Repo, PR: h.Number, Head: h.HeadRefOid, Base: h.BaseRefName, State: "error", Error: err.Error()})

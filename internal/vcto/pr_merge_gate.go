@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -182,6 +183,7 @@ type PRMergeOptions struct {
 	Policy         PRMergePolicy
 	Bots           []string
 	Apply          bool
+	requeueReview  bool
 }
 
 // PRMergeReport is the composed gate: GitHub readiness, policy, pause and
@@ -197,6 +199,7 @@ type PRMergeReport struct {
 	Approvals             []string `json:"current_head_approvals"`
 	Blockers              []string `json:"blockers"`
 	IndependentReview     string   `json:"independent_review"`
+	ReviewRecovery        string   `json:"review_recovery,omitempty"`
 	Reviewer              string   `json:"reviewer,omitempty"`
 	Paused                string   `json:"paused,omitempty"`
 	AdminOverride         bool     `json:"admin_override,omitempty"`
@@ -215,6 +218,14 @@ type PRMergeReport struct {
 func mergeEvidence(ctx context.Context, l *Ledger, repo string, pr int, head string) (string, string, error) {
 	a, report, found, err := l.latestReviewAdmission(ctx, repo, pr)
 	if err != nil {
+		var unavailable *admittedReviewReportError
+		if errors.As(err, &unavailable) {
+			a = unavailable.admission
+			if a.Head != head {
+				return "stale", a.Reviewer, nil
+			}
+			return "unavailable", a.Reviewer, err
+		}
 		return "missing", "", err
 	}
 	if !found || strings.TrimSpace(a.Reviewer) == "" {
@@ -363,11 +374,26 @@ func (pass *mergePass) gate(ctx context.Context, o PRMergeOptions, run ghRunner)
 			return out, fmt.Errorf("current PR head differs from expected after stale-review dismissal")
 		}
 	}
-	evidence, reviewer, err := mergeEvidence(ctx, l, o.Repo, o.PR, o.Head)
-	if err != nil {
-		return out, err
-	}
+	evidence, reviewer, evidenceErr := mergeEvidence(ctx, l, o.Repo, o.PR, o.Head)
 	override := p.AllowAdminOverride && gate.OverrideEligible()
+	recoveryState, recoveryJob := "", ""
+	if evidenceErr != nil && !override {
+		var unavailable *admittedReviewReportError
+		if !errors.As(evidenceErr, &unavailable) {
+			return out, evidenceErr
+		}
+		recoveryState = "required"
+		if o.Apply || o.requeueReview {
+			recovery, created, recoveryErr := l.requestReviewRecovery(ctx, o.Repo, o.PR, o.Head, unavailable.admission.RunID, evidenceErr.Error(), now)
+			if recoveryErr != nil {
+				return out, fmt.Errorf("queue fresh review after report loss: %w", recoveryErr)
+			}
+			recoveryState, recoveryJob = "already_requested", recovery.JobID
+			if created {
+				recoveryState = "queued"
+			}
+		}
+	}
 	blockers := slices.Clone(gate.Blockers)
 	blockers = append(blockers, mainDeployBlockers(ctx, o.Repo, run)...)
 	if override {
@@ -388,6 +414,15 @@ func (pass *mergePass) gate(ctx context.Context, o PRMergeOptions, run ghRunner)
 			blockers = append(blockers, "admitted independent review is not at this head")
 		case "findings":
 			blockers = append(blockers, "admitted independent review still has unresolved findings")
+		case "unavailable":
+			reason := "admitted independent review report is missing or corrupt; one fresh review recovery is required"
+			switch recoveryState {
+			case "queued":
+				reason = "admitted independent review report is missing or corrupt; fresh review queued as " + recoveryJob
+			case "already_requested":
+				reason = "admitted independent review report is missing or corrupt; bounded fresh review recovery already requested as " + recoveryJob
+			}
+			blockers = append(blockers, reason)
 		}
 	}
 	if pauseReason != "" {
@@ -413,9 +448,13 @@ func (pass *mergePass) gate(ctx context.Context, o PRMergeOptions, run ghRunner)
 	if override && len(blockers) == 0 {
 		ready = true
 	}
+	recovery := recoveryState
+	if recoveryJob != "" {
+		recovery += ":" + recoveryJob
+	}
 	out = PRMergeReport{Repo: o.Repo, PR: o.PR, Head: gate.Head, Base: gate.Base,
-		Ready: ready, NeedsReview: gate.NeedsReview,
-		Approvals: gate.Approvals, Blockers: blockers, IndependentReview: evidence,
+		Ready: ready, NeedsReview: gate.NeedsReview || evidence == "unavailable",
+		Approvals: gate.Approvals, Blockers: blockers, IndependentReview: evidence, ReviewRecovery: recovery,
 		Reviewer: reviewer, Paused: pauseReason, AdminOverride: override,
 		LinearHandoff:         handoffState,
 		StaleChangesRequested: staleChanges, StaleReviewsDismissed: staleDismissed}

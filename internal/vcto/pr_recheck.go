@@ -166,9 +166,9 @@ func (l *Ledger) latestReviewAdmission(ctx context.Context, repo string, pr int)
 		if json.Unmarshal([]byte(outcome), &a) != nil || !strings.EqualFold(a.Repo, repo) || a.PR != pr {
 			continue
 		}
-		data, missing, invalid := auxReportBytes(a.Path)
-		if missing || invalid {
-			return reviewAdmission{}, reviewReport{}, false, errors.New("admitted review report missing or unsafe")
+		data, err := l.readDurableReviewReport(a)
+		if err != nil {
+			return reviewAdmission{}, reviewReport{}, false, err
 		}
 		var core struct {
 			reviewIdentity
@@ -177,14 +177,14 @@ func (l *Ledger) latestReviewAdmission(ctx context.Context, repo string, pr int)
 			Resolutions json.RawMessage `json:"resolutions"`
 		}
 		if json.Unmarshal(data, &core) != nil {
-			return reviewAdmission{}, reviewReport{}, false, errors.New("admitted review report is unreadable")
+			return reviewAdmission{}, reviewReport{}, false, reportError(a, "is unreadable in the durable store; fresh review required", nil)
 		}
 		report := reviewReport{core.reviewIdentity, core.Result, core.Findings}
 		if reviewDigest(report) != a.Digest {
-			return reviewAdmission{}, reviewReport{}, false, errors.New("admitted review report changed since acceptance")
+			return reviewAdmission{}, reviewReport{}, false, reportError(a, "changed since acceptance; fresh review required", nil)
 		}
 		if (len(report.Findings) == 0) != (report.Result == "no_findings") {
-			return reviewAdmission{}, reviewReport{}, false, errors.New("admitted review report is inconsistent")
+			return reviewAdmission{}, reviewReport{}, false, reportError(a, "is inconsistent; fresh review required", nil)
 		}
 		return a, report, true, nil
 	}
@@ -371,7 +371,8 @@ func (p *prExecution) checkRecheck(ctx context.Context, o PRDispatchOptions, led
 			}
 		}
 	}
-	if err := ledger.admitReview(ctx, report, path, p.job.Base, author, reviewer); err != nil {
+	admission, err := ledger.admitReviewStored(ctx, report, path, p.job.Base, author, reviewer)
+	if err != nil {
 		d.ReportReason = "could not journal accepted review evidence"
 		return
 	}
@@ -380,7 +381,10 @@ func (p *prExecution) checkRecheck(ctx context.Context, o PRDispatchOptions, led
 	}
 	d.Resolutions = resolutions
 	d.ReportStatus = "rechecked"
-	d.AcceptedReportPath = path
+	d.AcceptedReportPath = admission.Path
+	if admission.MarkdownPath != "" {
+		d.ReportPath, d.ReportPresent = admission.MarkdownPath, true
+	}
 	count := len(report.Findings)
 	d.FindingCount = &count
 	rec := performanceRecheck{Repo: o.Repo, PR: id.PR, Run: id.RunID, Reviewer: reviewer, Head: id.Head,

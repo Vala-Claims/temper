@@ -104,9 +104,16 @@ func readReviewReport(path string, want reviewIdentity) (reviewReport, string) {
 	if errors.Is(err, os.ErrNotExist) {
 		return reviewReport{}, "missing"
 	}
+	if err != nil {
+		return reviewReport{}, "invalid"
+	}
+	return parseReviewReport(data, want)
+}
+
+func parseReviewReport(data []byte, want reviewIdentity) (reviewReport, string) {
 	var r reviewReport
 	var raw json.RawMessage
-	if err != nil || !utf8.Valid(data) || !reviewObject(data, map[string]any{
+	if !utf8.Valid(data) || !reviewObject(data, map[string]any{
 		"version": &r.Version, "repo": &r.Repo, "pr": &r.PR, "head": &r.Head,
 		"run_id": &r.RunID, "result": &r.Result, "findings": &raw,
 	}) || r.reviewIdentity != want || r.Version != 1 || r.RunID == "" {
@@ -185,7 +192,8 @@ func (p *prExecution) checkReview(ctx context.Context, ledger *Ledger, d *prDeci
 		d.ReportReason = "PR target changed or unavailable"
 		return
 	}
-	if err := ledger.admitReview(ctx, report, path, p.job.Base, author, reviewer); err != nil {
+	admission, err := ledger.admitReviewStored(ctx, report, path, p.job.Base, author, reviewer)
+	if err != nil {
 		d.ReportReason = "could not journal accepted review evidence"
 		return
 	}
@@ -193,7 +201,10 @@ func (p *prExecution) checkReview(ctx context.Context, ledger *Ledger, d *prDeci
 		d.FindingIDs = append(d.FindingIDs, newInlineComment(id, f).FindingID)
 	}
 	d.ReportStatus = status
-	d.AcceptedReportPath = path
+	d.AcceptedReportPath = admission.Path
+	if admission.MarkdownPath != "" {
+		d.ReportPath, d.ReportPresent = admission.MarkdownPath, true
+	}
 	count := len(report.Findings)
 	d.FindingCount = &count
 }
