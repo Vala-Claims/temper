@@ -9,6 +9,7 @@ import (
 	"github.com/Vala-Claims/temper/internal/agent"
 	"github.com/Vala-Claims/temper/internal/arbiter"
 	"github.com/Vala-Claims/temper/internal/config"
+	"github.com/Vala-Claims/temper/internal/evaluator"
 	"github.com/Vala-Claims/temper/internal/event"
 	"github.com/Vala-Claims/temper/internal/provider"
 	"github.com/Vala-Claims/temper/internal/reflex"
@@ -82,6 +83,12 @@ func (m *Manager) startExternal(ctx context.Context, opts Options, ws *workspace
 			ladder.Attempts[action] = n
 		}
 	}
+	eval := &evaluator.Engine{
+		Workdir: ws.Root(),
+		Test:    m.Cfg.Evaluator.Test,
+		Compile: m.Cfg.Evaluator.Compile,
+		Timeout: m.Cfg.Shell.Timeout,
+	}
 
 	// Install the session before emitting AgentStarted: waiters on that
 	// event call EnqueuePrompt, which requires m.sess to be non-nil.
@@ -92,6 +99,7 @@ func (m *Manager) startExternal(ctx context.Context, opts Options, ws *workspace
 		tried:   tried,
 		eng:     eng,
 		ladder:  ladder,
+		eval:    eval,
 		approve: make(chan struct{}, 1),
 		mode:    m.Cfg.Reflex.EffectiveMode(),
 		ledger:  &arbiter.Ledger{},
@@ -364,10 +372,13 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 	s := m.sess
 	h := s.sidecar
 	eng := s.eng
+	eval := s.eval
 	emit := func(typ, actor string, data any) { m.emit(ctx, typ, actor, data) }
 	bound := false
 	var lastState reflex.ProgressState
 	var lastReasons string
+	lastActivity := time.Now()
+	budgetUnenforced := false
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 
@@ -430,6 +441,7 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 			emit(ing.Type, h.ID(), ing.Data)
 		}
 		if approvalPending {
+			lastActivity = time.Now()
 			m.Hub.set(func(snap *Snapshot) {
 				snap.PendingRecovery = "approval"
 				snap.PendingReasons = []string{"approval"}
@@ -491,6 +503,21 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 					return m.rec, err
 				}
 			}
+			if m.rec.State == StateWaitingHuman || m.Hub.Get().PendingRecovery == "approval" {
+				lastActivity = time.Now()
+			}
+			if bound && m.silenceTimeout() > 0 && time.Since(lastActivity) > m.silenceTimeout() {
+				emit(event.StagnationDetected, "reflex", reflex.Assessment{
+					State: reflex.Stalled, Score: 0.1, Reasons: []string{"silence"},
+				})
+				s.step++
+				m.Hub.set(func(snap *Snapshot) { snap.Step = s.step })
+				if err := m.externalRecover(ctx, h, emit); err != nil {
+					return m.rec, err
+				}
+				lastActivity = time.Now()
+				continue
+			}
 			select {
 			case <-ctx.Done():
 				_ = h.Interrupt(ctx, h.SessionID())
@@ -503,6 +530,7 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 			}
 			continue
 		}
+		lastActivity = time.Now()
 
 		if userOnly {
 			if m.shouldApplyPending() {
@@ -524,7 +552,6 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 		}
 
 		s.step++
-		s.stagnation = 0
 		m.Hub.set(func(snap *Snapshot) { snap.Step = s.step })
 
 		repoHash := ""
@@ -534,25 +561,44 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 				repoHash = reflex.Fingerprint(status + "\n" + content)
 			}
 		}
-		assess := eng.Assess(reflex.Signals{
-			Actions:     actionNorms,
-			Errors:      errFPs,
-			Tokens:      s.phaseCompl,
-			TokenBurn:   m.Cfg.Reflex.Detectors.TokenBurn.Threshold,
-			StagnationN: s.stagnation,
-			Step:        s.step,
-			Meaningful:  meaningful,
-			ThinkChars:  s.thinkChars,
-			ThinkOnly:   thinkOnly,
-			ThinkText:   thinkText,
-			RepoHash:    repoHash,
-		})
+		if meaningful || sidecarExploratory(actionNorms) {
+			s.stagnation = 0
+		} else {
+			s.stagnation++
+		}
+		var evalPassed *bool
+		var prevEvalPass *bool
+		if eval.Test != "" || eval.Compile != "" {
+			if evals := eval.RunAll(ctx); len(evals) > 0 {
+				passed := evaluator.AllPassed(evals)
+				evalPassed = &passed
+				prevEvalPass = s.prevPass
+				if passed {
+					s.prevPass = &passed
+				}
+			}
+		}
 		if len(actionNorms) > 0 || meaningful {
 			s.thinkChars = 0
 		}
 		if thinkText != "" {
 			eng.ObserveThink(thinkText)
 		}
+		assess := eng.Assess(reflex.Signals{
+			Actions:      actionNorms,
+			Errors:       errFPs,
+			Tokens:       s.phaseCompl,
+			TokenBurn:    m.Cfg.Reflex.Detectors.TokenBurn.Threshold,
+			StagnationN:  s.stagnation,
+			Step:         s.step,
+			Meaningful:   meaningful,
+			ThinkChars:   s.thinkChars,
+			ThinkOnly:    thinkOnly,
+			ThinkText:    thinkText,
+			RepoHash:     repoHash,
+			EvalPassed:   evalPassed,
+			PrevEvalPass: prevEvalPass,
+		})
 		for _, n := range actionNorms {
 			eng.ObserveAction(n)
 		}
@@ -580,6 +626,20 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 		switch assess.State {
 		case reflex.Progressing:
 			s.ladder.NoteProgress()
+		case reflex.Complete:
+			return m.complete(ctx, true)
+		}
+		// No usage data arrives from a sidecar, so a cost budget cannot
+		// be enforced here. Say so once per run, then continue: a
+		// tokenless sidecar turn is not itself a budget breach.
+		if m.Cfg.Temper.Budget.MaxCostPerTask > 0 && s.phasePrompt+s.phaseCompl == 0 && !budgetUnenforced {
+			budgetUnenforced = true
+			emit(event.BudgetUnenforced, "runtime", map[string]any{"limit": m.Cfg.Temper.Budget.MaxCostPerTask})
+		}
+		if s.opts.MaxSteps > 0 && s.step >= s.opts.MaxSteps {
+			return m.fail(ctx, fmt.Errorf("step limit %d reached", s.opts.MaxSteps))
+		}
+		switch assess.State {
 		case reflex.Looping, reflex.Regressing, reflex.Stalled:
 			if assess.State == reflex.Looping {
 				emit(event.LoopDetected, "reflex", assess)
@@ -629,6 +689,44 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 		case <-tick.C:
 		}
 	}
+}
+
+func (m *Manager) silenceTimeout() time.Duration {
+	if m.Cfg.Reflex.SilenceTimeout > 0 {
+		return m.Cfg.Reflex.SilenceTimeout
+	}
+	return 0
+}
+
+// externalRecover enters recovery after silence: the ladder picks the
+// action and offerRecovery applies it.
+func (m *Manager) externalRecover(ctx context.Context, h agent.Sidecar, emit func(string, string, any)) error {
+	s := m.sess
+	if s.pending != nil || m.mode() == config.ReflexOff {
+		return nil
+	}
+	if d := s.ladder.Cooldown(); d > 0 {
+		emit(event.RecoveryDeferred, "reflex", map[string]any{"cooldown_ms": d.Milliseconds(), "state": string(reflex.Stalled)})
+		return nil
+	}
+	assess := reflex.Assessment{State: reflex.Stalled, Score: 0.1, Reasons: []string{"silence"}}
+	action, ok, why := s.ladder.NextFor(assess, m.recoveryStats(ctx))
+	if !ok {
+		if _, err := m.fail(ctx, fmt.Errorf("recovery exhausted")); err != nil {
+			return err
+		}
+		return nil
+	}
+	return m.offerRecovery(ctx, action, assess, why, emit)
+}
+
+func sidecarExploratory(actions []string) bool {
+	for _, a := range actions {
+		if reflex.IsExploratory(a, "") {
+			return true
+		}
+	}
+	return false
 }
 
 func sidecarUserOnly(ings []agent.Ingest) bool {

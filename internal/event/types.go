@@ -49,6 +49,7 @@ const (
 	RecoveryCompleted  = "recovery.completed"
 	RecoveryOutcome    = "recovery.outcome"
 	JudgeFailed        = "judge.failed"
+	BudgetUnenforced   = "budget.unenforced"
 	RecoveryFailed     = "recovery.failed"
 	RecoveryDeferred   = "recovery.deferred"
 
