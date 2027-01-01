@@ -39,6 +39,11 @@ var judgeEvalCases = []JudgeEvalCase{
 		Want:  Complete,
 	},
 	{
+		Name:  "ambiguous: one passing test, one new failure, no pattern yet",
+		Input: JudgeInput{Events: "1 shell go test ./... PASS TestAdd\n2 patch add.go\n3 shell go test ./... FAIL TestAdd", Tokens: 1500, EvalNote: "failed"},
+		Want:  Uncertain,
+	},
+	{
 		Name:  "was passing, now failing",
 		Input: JudgeInput{Events: "1 shell go test ./... PASS\n2 patch main.go\n3 shell go test ./... FAIL TestMain", Tokens: 4000, EvalNote: "failed"},
 		Want:  Regressing,
