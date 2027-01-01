@@ -17,11 +17,11 @@ type Native struct {
 	messages []provider.Message
 }
 
-func NewNative(p provider.Provider, model, workspace string, timeout time.Duration, deny []string) *Native {
+func NewNative(p provider.Provider, model, workspace string, timeout time.Duration, pol ShellPolicy) *Native {
 	return &Native{
 		prov:  p,
 		model: model,
-		tools: NativeTools(workspace, timeout, deny),
+		tools: NativeTools(workspace, timeout, pol),
 		messages: []provider.Message{{
 			Role: "system",
 			Content: "You are Temper's native coding agent. Use tools to make observable progress in the workspace. " +

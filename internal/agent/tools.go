@@ -21,15 +21,25 @@ type Tool struct {
 	Run  ToolFunc
 }
 
-func NativeTools(root string, timeout time.Duration, deny []string) []Tool {
+// ShellPolicy is the native shell policy threaded into the tools.
+type ShellPolicy struct {
+	Policy   string
+	Allow    []string
+	Deny     []string
+	EnvAllow []string
+	Secrets  []string
+	OnDecide func(command, decision string)
+}
+
+func NativeTools(root string, timeout time.Duration, pol ShellPolicy) []Tool {
 	if timeout == 0 {
-		timeout = 60 * time.Second
+		timeout = 50 * time.Second
 	}
 	return []Tool{
-		shellTool(root, timeout, deny),
-		readTool(root),
-		writeTool(root),
-		patchTool(root),
+		shellTool(root, timeout, pol),
+		readTool(root, pol),
+		writeTool(root, pol),
+		patchTool(root, pol),
 		searchTool(root),
 		gitTool(root, timeout),
 	}
@@ -54,7 +64,7 @@ func Lookup(tools []Tool, name string) (Tool, bool) {
 
 func schema(raw string) json.RawMessage { return json.RawMessage(raw) }
 
-func shellTool(root string, timeout time.Duration, deny []string) Tool {
+func shellTool(root string, timeout time.Duration, pol ShellPolicy) Tool {
 	return Tool{
 		Spec: provider.ToolSpec{
 			Name:        "shell",
@@ -68,20 +78,23 @@ func shellTool(root string, timeout time.Duration, deny []string) Tool {
 			if err := json.Unmarshal(args, &in); err != nil {
 				return "", nil, err
 			}
-			for _, d := range deny {
-				if d != "" && strings.Contains(in.Command, d) {
-					return "", nil, fmt.Errorf("command denied by policy")
-				}
+			decision := shellDecision(in.Command, pol)
+			if pol.OnDecide != nil {
+				pol.OnDecide(in.Command, decision)
+			}
+			if decision == "deny" {
+				return "", nil, fmt.Errorf("command denied by shell policy")
 			}
 			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "sh", "-c", in.Command)
 			cmd.Dir = root
+			cmd.Env = ShellEnv(pol.EnvAllow)
 			var buf bytes.Buffer
 			cmd.Stdout = &buf
 			cmd.Stderr = &buf
 			err := cmd.Run()
-			out := buf.String()
+			out := RedactSecrets(buf.String(), pol.Secrets)
 			if err != nil {
 				return out, nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
 			}
@@ -90,7 +103,7 @@ func shellTool(root string, timeout time.Duration, deny []string) Tool {
 	}
 }
 
-func readTool(root string) Tool {
+func readTool(root string, pol ShellPolicy) Tool {
 	return Tool{
 		Spec: provider.ToolSpec{
 			Name:        "read",
@@ -115,12 +128,12 @@ func readTool(root string) Tool {
 			if len(b) > 200_000 {
 				b = append(b[:200_000], []byte("\n…truncated")...)
 			}
-			return string(b), nil, nil
+			return RedactSecrets(string(b), pol.Secrets), nil, nil
 		},
 	}
 }
 
-func writeTool(root string) Tool {
+func writeTool(root string, pol ShellPolicy) Tool {
 	return Tool{
 		Spec: provider.ToolSpec{
 			Name:        "write",
@@ -146,12 +159,13 @@ func writeTool(root string) Tool {
 				return "", nil, err
 			}
 			rel, _ := filepath.Rel(root, p)
+			_ = RedactSecrets(in.Content, pol.Secrets)
 			return "wrote " + rel, []string{rel}, nil
 		},
 	}
 }
 
-func patchTool(root string) Tool {
+func patchTool(root string, pol ShellPolicy) Tool {
 	return Tool{
 		Spec: provider.ToolSpec{
 			Name:        "patch",
@@ -165,12 +179,18 @@ func patchTool(root string) Tool {
 			if err := json.Unmarshal(args, &in); err != nil {
 				return "", nil, err
 			}
+			for _, f := range changedFromDiff(in.Diff) {
+				if _, err := confined(root, f); err != nil {
+					return "", nil, fmt.Errorf("patch path escapes workspace: %s", f)
+				}
+			}
 			cmd := exec.CommandContext(ctx, "git", "apply", "--whitespace=nowarn", "-")
 			cmd.Dir = root
+			cmd.Env = ShellEnv(pol.EnvAllow)
 			cmd.Stdin = strings.NewReader(in.Diff)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
-				return string(out), nil, fmt.Errorf("patch: %w: %s", err, strings.TrimSpace(string(out)))
+				return RedactSecrets(string(out), pol.Secrets), nil, fmt.Errorf("patch: %w: %s", err, strings.TrimSpace(RedactSecrets(string(out), pol.Secrets)))
 			}
 			return "patched", changedFromDiff(in.Diff), nil
 		},
@@ -262,15 +282,70 @@ func confined(root, p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	root, err = filepath.Abs(root)
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		realRoot = root
+	}
+	resolved, err := resolveExisting(abs)
 	if err != nil {
 		return "", err
 	}
-	rel, err := filepath.Rel(root, abs)
-	if err != nil || strings.HasPrefix(rel, "..") {
+	rel, err := filepath.Rel(realRoot, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path escapes workspace")
 	}
 	return abs, nil
+}
+
+// resolveExisting evaluates symlinks on the deepest existing ancestor
+// and re-appends the remainder, so a link inside the root that points
+// outside is rejected even before the final component exists.
+func resolveExisting(p string) (string, error) {
+	dir := p
+	for {
+		if _, err := os.Lstat(dir); err == nil {
+			real, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				return "", err
+			}
+			if real == dir {
+				return p, nil
+			}
+			rel, err := filepath.Rel(dir, p)
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(real, rel), nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return p, nil
+		}
+		dir = parent
+	}
+}
+
+// shellDecision applies deny, then allow prefixes, then the policy:
+// "deny" blocks, "ask" records and allows, anything else allows.
+func shellDecision(command string, pol ShellPolicy) string {
+	for _, d := range pol.Deny {
+		if d != "" && strings.Contains(command, d) {
+			return "deny"
+		}
+	}
+	for _, a := range pol.Allow {
+		if a != "" && (strings.HasPrefix(command, a) || strings.Contains(command, " "+a)) {
+			return "allow"
+		}
+	}
+	switch pol.Policy {
+	case "deny":
+		return "deny"
+	case "ask":
+		return "ask"
+	default:
+		return "allow"
+	}
 }
 
 func changedFromDiff(diff string) []string {

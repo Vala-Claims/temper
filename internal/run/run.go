@@ -345,7 +345,7 @@ func (m *Manager) Execute(ctx context.Context, opts Options) (store.Run, error) 
 			}
 		}
 	}
-	native := agent.NewNative(prov, m.rec.Model, ws.Root(), m.Cfg.Shell.Timeout, m.Cfg.Shell.Deny)
+	native := agent.NewNative(prov, m.rec.Model, ws.Root(), m.Cfg.Shell.Timeout, m.shellPolicy())
 	if _, err := native.Start(ctx, agent.TaskRequest{RunID: id, Prompt: opts.Goal, Workspace: ws.Root(), Model: m.rec.Model}); err != nil {
 		return m.fail(ctx, err)
 	}
@@ -535,7 +535,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 			if opts.Prov == nil && provider.Retryable(res.Err) {
 				if nxt, ok := m.fallbackProvider(ctx, tried, emit); ok {
 					m.debug("provider.fallback", "provider", m.rec.Provider, "model", m.rec.Model)
-					native = agent.NewNative(nxt, m.rec.Model, ws.Root(), m.Cfg.Shell.Timeout, m.Cfg.Shell.Deny)
+					native = agent.NewNative(nxt, m.rec.Model, ws.Root(), m.Cfg.Shell.Timeout, m.shellPolicy())
 					if _, err := native.Start(ctx, agent.TaskRequest{RunID: m.rec.ID, Prompt: opts.Goal, Workspace: ws.Root(), Model: m.rec.Model}); err != nil {
 						return m.fail(ctx, err)
 					}
@@ -585,7 +585,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 		if eval.Test != "" || eval.Compile != "" {
 			evals = eval.RunAll(ctx)
 			for _, ev := range evals {
-				id, _ := m.Arts.Put([]byte(ev.Output))
+				id, _ := m.Arts.Put([]byte(agent.RedactSecrets(ev.Output, m.Cfg.Shell.Secrets)))
 				kind := event.TestExecuted
 				if ev.Kind == "compile" {
 					kind = event.CompileExecuted
@@ -1214,4 +1214,21 @@ func ledgerEstimate(l *arbiter.Ledger) bool {
 		}
 	}
 	return false
+}
+
+// shellPolicy projects the shell config onto the native tools and
+// records each decision as a shell.decision event.
+func (m *Manager) shellPolicy() agent.ShellPolicy {
+	return agent.ShellPolicy{
+		Policy:   m.Cfg.Shell.Policy,
+		Allow:    m.Cfg.Shell.Allow,
+		Deny:     m.Cfg.Shell.Deny,
+		EnvAllow: m.Cfg.Shell.EnvAllow,
+		Secrets:  m.Cfg.Shell.Secrets,
+		OnDecide: func(command, decision string) {
+			m.emit(context.Background(), event.ShellDecision, "shell", map[string]any{
+				"command": agent.RedactSecrets(command, m.Cfg.Shell.Secrets), "decision": decision,
+			})
+		},
+	}
 }

@@ -324,6 +324,17 @@ type Workspace struct {
 type Shell struct {
 	Timeout time.Duration `yaml:"timeout"`
 	Deny    []string      `yaml:"deny"`
+	// Policy decides shell commands that match neither Allow nor Deny:
+	// "allow" (default), "deny", or "ask" (recorded, then allowed).
+	Policy string `yaml:"policy"`
+	// Allow lists command prefixes that always run, even in deny mode.
+	Allow []string `yaml:"allow"`
+	// EnvAllow lists the only environment variables a shell command sees.
+	// Empty uses the built-in safe set.
+	EnvAllow []string `yaml:"env_allow"`
+	// Secrets lists exact key values redacted from tool output and
+	// evaluator artifacts before storage.
+	Secrets []string `yaml:"secrets"`
 }
 
 type Flags struct {
@@ -407,7 +418,7 @@ func Defaults() Config {
 		},
 		Evaluator: Evaluator{},
 		Workspace: Workspace{Root: "."},
-		Shell:     Shell{Timeout: 60 * time.Second},
+		Shell:     Shell{Timeout: 60 * time.Second, Policy: "allow"},
 	}
 }
 
