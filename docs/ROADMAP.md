@@ -44,7 +44,7 @@ Reflex baseline:
 - repeated-error fingerprint detector [done]
 - basic recovery ladder [done]
 
-**Exit criterion:** Temper can execute and inspect a coding task, detect a simple loop, intervene, and verify the outcome. [done] (reflex uplift benchmark: 6/6 vs 0/6)
+**Exit criterion:** Temper can execute and inspect a coding task, detect a simple loop, intervene, and verify the outcome. [done] (mock prompt-delivery check: `TestReflexPromptDelivery`; real-model uplift not yet measured — opt-in harness: `internal/run/uplift_bench_test.go`, `TEMPER_UPLIFT_BENCH=1`)
 
 ---
 
