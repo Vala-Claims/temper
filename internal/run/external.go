@@ -576,6 +576,7 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 			snap.JudgeOn = m.Cfg.Reflex.Judge.EffectiveEnabled()
 		})
 
+		m.scorePendingOutcome(ctx, assess.State, false)
 		switch assess.State {
 		case reflex.Progressing:
 			s.ladder.NoteProgress()
@@ -601,7 +602,7 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 					})
 					break
 				}
-				action, ok := s.ladder.NextFor(assess)
+				action, ok := s.ladder.NextFor(assess, m.recoveryStats(ctx, emit))
 				if !ok {
 					return m.fail(ctx, fmt.Errorf("recovery exhausted"))
 				}
@@ -818,6 +819,9 @@ func (m *Manager) offerRecovery(ctx context.Context, action string, assess refle
 		payload["summary"] = summary
 	}
 	emit(event.RecoveryStarted, "reflex", payload)
+	if len(assess.Reasons) > 0 {
+		m.beginOutcome(action, assess.Reasons[0])
+	}
 	m.debug("recovery", "action", action, "pending", pending, "state", assess.State)
 	m.sess.pending = &pendingRec{Action: action, Assess: assess, Summary: summary}
 	m.Hub.set(func(s *Snapshot) {

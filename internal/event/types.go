@@ -47,6 +47,7 @@ const (
 	RoutingDecided     = "routing.decided"
 	RecoveryStarted    = "recovery.started"
 	RecoveryCompleted  = "recovery.completed"
+	RecoveryOutcome    = "recovery.outcome"
 	RecoveryFailed     = "recovery.failed"
 	RecoveryDeferred   = "recovery.deferred"
 
