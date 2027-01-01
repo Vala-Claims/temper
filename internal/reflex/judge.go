@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -122,8 +123,25 @@ func parseAssessment(s string) (Assessment, error) {
 	case Progressing, Uncertain, Stalled, Looping, Regressing, Complete:
 	default:
 		st = Uncertain
+		return Assessment{State: st, Score: raw.Score, Reasons: append(raw.Reasons, "judge-unrecognised-state")}, fmt.Errorf("unrecognised judge state %q", raw.State)
 	}
 	return Assessment{State: st, Score: raw.Score, Reasons: raw.Reasons}, nil
+}
+
+// JudgeFailureKind classifies a JudgeResult.Err for reporting: "timeout",
+// "provider" (transport/HTTP/status), "unusable" (reply could not be
+// parsed or named an unknown state), or "" when the result stands.
+func JudgeFailureKind(jr JudgeResult) string {
+	if jr.Err == nil {
+		return ""
+	}
+	if errors.Is(jr.Err, context.DeadlineExceeded) || strings.Contains(jr.Err.Error(), "deadline") || strings.Contains(jr.Err.Error(), "Timeout") {
+		return "timeout"
+	}
+	if jr.Used {
+		return "unusable"
+	}
+	return "provider"
 }
 
 func extractJSON(s string) string {

@@ -191,6 +191,7 @@ func inspectCmd(plain *bool, cfgPath *string) *cobra.Command {
 					fmt.Fprintf(os.Stdout, "%s state=%s verified=%v\n", r.ID, r.State, mgr.Hub.Get().Verified)
 				}
 				printRecoveryStats(os.Stdout, evs)
+				printJudgeStats(os.Stdout, evs)
 				printEvents(os.Stdout, evs)
 				return nil
 			}
@@ -640,4 +641,28 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+func printJudgeStats(w io.Writer, evs []event.Event) {
+	counts := map[string]int{}
+	for _, ev := range evs {
+		if ev.Type != event.JudgeFailed {
+			continue
+		}
+		var d struct {
+			Kind string `json:"kind"`
+		}
+		if json.Unmarshal(ev.Data, &d) == nil && d.Kind != "" {
+			counts[d.Kind]++
+		}
+	}
+	if len(counts) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "judge failures:%s", "\n")
+	for _, kind := range []string{"timeout", "provider", "unusable"} {
+		if counts[kind] > 0 {
+			fmt.Fprintf(w, "  %s: %d%s", kind, counts[kind], "\n")
+		}
+	}
 }
