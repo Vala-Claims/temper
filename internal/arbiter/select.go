@@ -90,13 +90,16 @@ func SelectWithStatus(cfg config.Config, agent, prov, model string, st provider.
 		model = explicitModel
 	}
 
-	consideredOut := scoredCandidates(cfg, st)
+	consideredOut := scoredCandidates(cfg, st, prov)
 	selectedScore := 1.0
 	for _, cc := range consideredOut {
 		if cc.Provider == prov {
 			selectedScore = cc.Score
 			break
 		}
+	}
+	if len(consideredOut) > 1 && consideredOut[0].Provider != prov {
+		reasons = append(reasons, "ranking top="+consideredOut[0].Provider+" overrode by selection policy/explicit choice")
 	}
 
 	return Decision{
@@ -106,11 +109,11 @@ func SelectWithStatus(cfg config.Config, agent, prov, model string, st provider.
 	}
 }
 
-// scoredCandidates ranks usable candidates: the selected provider first,
-// then local runtimes under local_first, then key-bearing providers over
-// keyless ones, then discovery order. Scores are small integers so the
-// ordering is obvious in JSON and stable across runs.
-func scoredCandidates(cfg config.Config, st provider.Status) []Candidate {
+// scoredCandidates ranks usable candidates by score, then moves the
+// selected provider to the front so the reported ranking agrees with the
+// choice; Select narrates when a policy or explicit choice overrode the
+// top score.
+func scoredCandidates(cfg config.Config, st provider.Status, selected string) []Candidate {
 	var out []Candidate
 	for _, cc := range st.Usable() {
 		score := 1
@@ -129,6 +132,14 @@ func scoredCandidates(cfg config.Config, st provider.Status) []Candidate {
 		out = append(out, Candidate{Provider: cc.ID, Score: float64(score)})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	for i, cc := range out {
+		if cc.Provider == selected {
+			if i > 0 {
+				out = append([]Candidate{cc}, append(out[:i], out[i+1:]...)...)
+			}
+			break
+		}
+	}
 	return out
 }
 

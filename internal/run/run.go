@@ -518,13 +518,14 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 			if provID == "" && s.opts.Prov != nil {
 				provID = s.opts.Prov.ID()
 			}
-			s.ledger.Observe(provID, res.Usage.PromptTokens, res.Usage.CompletionTokens, stepLatency, res.Err)
+			s.ledger.Observe(provID, m.rec.Model, res.Usage.PromptTokens, res.Usage.CompletionTokens, stepLatency, res.Err)
 		}
+		cost := m.ledgerCost(s.ledger, judgeTok)
 		m.Hub.set(func(s *Snapshot) {
 			s.TokensWorker = workerTok
 			s.TokensPrompt = promptTok
 			s.TokensCompletion = complTok
-			s.BudgetUsed = costOf(workerTok, judgeTok)
+			s.BudgetUsed = cost
 		})
 		if res.Err != nil {
 			emit(event.ModelCompleted, "provider", map[string]any{"error": res.Err.Error()})
@@ -653,7 +654,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 			ThinkChars:       len(res.Content),
 			RepoHash:         repoHash,
 			EvalFingerprint:  evalFP,
-			CostUSD:          costOf(workerTok, judgeTok),
+			CostUSD:          m.costOf(),
 			Writes:           writes,
 		})
 		if passed != nil {
@@ -743,7 +744,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 			}
 		}
 
-		if costOf(workerTok, judgeTok) >= m.Cfg.Temper.Budget.MaxCostPerTask && m.Cfg.Temper.Budget.MaxCostPerTask > 0 {
+		if m.costOf() >= m.Cfg.Temper.Budget.MaxCostPerTask && m.Cfg.Temper.Budget.MaxCostPerTask > 0 {
 			return m.fail(ctx, fmt.Errorf("budget exceeded"))
 		}
 		if res.Done && eval.Test == "" && eval.Compile == "" {
@@ -891,7 +892,9 @@ func (m *Manager) Hydrate(r store.Run, evs []event.Event) {
 			s.Draft = d.Text
 		}
 	}
-	s.BudgetUsed = costOf(s.TokensWorker, s.TokensJudge)
+	if m.sess != nil && m.sess.ledger != nil {
+		s.BudgetUsed = m.ledgerCost(m.sess.ledger, s.TokensJudge)
+	}
 	m.Hub.set(func(cur *Snapshot) { *cur = s })
 }
 
@@ -999,7 +1002,7 @@ func (m *Manager) applyJudge(ctx context.Context, assess reflex.Assessment, work
 	jr := reflex.InvokeJudge(ctx, j.Endpoint, j.Model, reflex.JudgeInput{
 		Events:   m.eventDigest(),
 		Tokens:   workerTok,
-		Cost:     costOf(workerTok, m.Hub.Get().TokensJudge),
+		Cost:     m.costOf(),
 		EvalNote: evalNote,
 	})
 	n := jr.Usage.PromptTokens + jr.Usage.CompletionTokens
@@ -1140,8 +1143,28 @@ func recoveryPrompt(action, goal string, a reflex.Assessment) string {
 	return prompt
 }
 
-func costOf(worker, judge int) float64 {
-	return float64(worker+judge) * arbiter.CostPerTokenUSD
+// costOf prices the run's accumulated ledger entries at their own
+// provider/model rates, plus judge tokens at the judge model's rate.
+// costOf prices the session ledger at each entry's provider/model rate,
+// plus judge tokens at the judge model's rate. Call only outside Hub.set:
+// it reads Hub state and Hub.set holds the exclusive lock.
+func (m *Manager) costOf() float64 {
+	if m.sess == nil || m.sess.ledger == nil {
+		return 0
+	}
+	return m.ledgerCost(m.sess.ledger, m.Hub.Get().TokensJudge)
+}
+
+func (m *Manager) ledgerCost(l *arbiter.Ledger, judgeTok int) float64 {
+	total := 0.0
+	for _, ns := range l.Summary() {
+		total += ns.Cost
+	}
+	if judgeTok > 0 {
+		j := m.Cfg.Reflex.Judge
+		total += arbiter.CostUSD(judgeTok, 0, arbiter.PriceFor("ollama", j.Model))
+	}
+	return total
 }
 
 func (m *Manager) debug(msg string, args ...any) {
