@@ -68,3 +68,33 @@ func TestOpenMigratesExistingDB(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestVerifiedRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "temper.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.CreateRun(ctx, Run{ID: "v", Goal: "g", State: "completed", Verified: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateRun(ctx, Run{ID: "u", Goal: "g", State: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetRun(ctx, "v")
+	if err != nil || !got.Verified {
+		t.Fatalf("GetRun verified: %+v %v", got, err)
+	}
+	recent, err := s.ListRecent(ctx, 10)
+	if err != nil || len(recent) != 2 {
+		t.Fatalf("ListRecent: %+v %v", recent, err)
+	}
+	byID := map[string]Run{}
+	for _, r := range recent {
+		byID[r.ID] = r
+	}
+	if !byID["v"].Verified || byID["u"].Verified {
+		t.Fatalf("ListRecent verified: %+v", recent)
+	}
+}

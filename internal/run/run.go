@@ -65,15 +65,17 @@ type Snapshot struct {
 	LastEvalSeq      uint64
 	LastLoopSeq      uint64
 	Done             bool
-	Err              string
-	ReflexMode       string
-	PendingRecovery  string
-	PendingReasons   []string
-	RoutingReasons   []string
-	SessionID        string
-	Attach           string
-	Sessions         []BoundSession
-	FocusSession     string
+	// Verified is true only when the finishing step passed a configured evaluator.
+	Verified        bool
+	Err             string
+	ReflexMode      string
+	PendingRecovery string
+	PendingReasons  []string
+	RoutingReasons  []string
+	SessionID       string
+	Attach          string
+	Sessions        []BoundSession
+	FocusSession    string
 	// PendingPrompts counts queued-but-undelivered operator prompts.
 	PendingPrompts int
 	// Draft is the newest typed-but-unsent operator prompt.
@@ -680,7 +682,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 
 		switch assess.State {
 		case reflex.Complete:
-			return m.complete(ctx)
+			return m.complete(ctx, evaluator.AllPassed(evals))
 		case reflex.Progressing:
 			ladder.NoteProgress()
 			// Only progressing steps with no failing evaluation promote
@@ -742,7 +744,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 		if res.Done && eval.Test == "" && eval.Compile == "" {
 			switch assess.State {
 			case reflex.Progressing, reflex.Uncertain, reflex.Complete:
-				return m.complete(ctx)
+				return m.complete(ctx, false)
 			}
 		}
 	}
@@ -834,12 +836,18 @@ func (m *Manager) RecordEvent(ctx context.Context, runID, typ, actor string, dat
 func (m *Manager) Hydrate(r store.Run, evs []event.Event) {
 	s := Snapshot{
 		RunID: r.ID, Goal: r.Goal, State: r.State, Agent: r.Agent, Provider: r.Provider, Model: r.Model,
-		Workspace: r.Workspace, Events: evs, Started: r.CreatedAt, Done: terminal(r.State),
+		Workspace: r.Workspace, Events: evs, Started: r.CreatedAt, Done: terminal(r.State), Verified: r.Verified,
 		BudgetMax: m.Cfg.Temper.Budget.MaxCostPerTask,
 		JudgeOn:   m.Cfg.Reflex.Judge.EffectiveEnabled(),
 	}
 	for _, ev := range evs {
 		switch ev.Type {
+		case event.RunCompleted:
+			var d struct {
+				Verified bool `json:"verified"`
+			}
+			_ = json.Unmarshal(ev.Data, &d)
+			s.Verified = d.Verified
 		case event.ProgressEvaluated:
 			s.LastEvalSeq = ev.Sequence
 			var a reflex.Assessment
@@ -930,10 +938,16 @@ func (m *Manager) ensureState(ctx context.Context, state string) error {
 	return m.transition(ctx, state)
 }
 
-func (m *Manager) complete(ctx context.Context) (store.Run, error) {
-	m.emit(ctx, event.RunCompleted, "runtime", map[string]any{"state": StateCompleted})
+func (m *Manager) complete(ctx context.Context, verified bool) (store.Run, error) {
+	m.rec.Verified = verified
+	m.emit(ctx, event.RunCompleted, "runtime", map[string]any{"state": StateCompleted, "verified": verified})
 	_ = m.transition(ctx, StateCompleted)
-	m.Hub.set(func(s *Snapshot) { s.Done = true; s.Progress = 1; s.AwaitReply = m.sess != nil && m.sess.native != nil })
+	m.Hub.set(func(s *Snapshot) {
+		s.Done = true
+		s.Progress = 1
+		s.Verified = verified
+		s.AwaitReply = m.sess != nil && m.sess.native != nil
+	})
 	return m.rec, nil
 }
 

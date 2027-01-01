@@ -587,3 +587,112 @@ func TestPrepareWorkspaceBranchStrategy(t *testing.T) {
 		t.Fatalf("explicit branch %q %v", branch, err)
 	}
 }
+
+// VAL-6093: a finish with no evaluator is unverified, not merely complete.
+func TestExecuteNoEvaluatorIsUnverified(t *testing.T) {
+	dir := t.TempDir()
+	initGit(t, dir)
+	cfg := config.Defaults()
+	cfg.Workspace.Root = dir
+	cfg.Reflex.Judge.Model = ""
+	mgr, err := Open(cfg, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	mock := &provider.Mock{Name: "mock", Handler: func(provider.Request) provider.Result {
+		return provider.Result{Content: "done", Usage: provider.Usage{PromptTokens: 10, CompletionTokens: 5}}
+	}}
+	r, err := mgr.Execute(ctx, Options{Goal: "answer", Root: dir, Prov: mock, MaxSteps: 2})
+	if err != nil || r.State != StateCompleted {
+		t.Fatalf("want completed, got %q err=%v", r.State, err)
+	}
+	if r.Verified {
+		t.Fatal("no evaluator configured: run must be unverified")
+	}
+	if mgr.Hub.Get().Verified {
+		t.Fatal("snapshot must be unverified")
+	}
+	evs, err := mgr.Store.ListEvents(ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saw bool
+	for _, ev := range evs {
+		if ev.Type == event.RunCompleted {
+			saw = true
+			var d struct {
+				Verified bool `json:"verified"`
+			}
+			if err := json.Unmarshal(ev.Data, &d); err != nil || d.Verified {
+				t.Fatalf("run.completed verified=%v err=%v", d.Verified, err)
+			}
+		}
+	}
+	if !saw {
+		t.Fatalf("no run.completed in %s", types(evs))
+	}
+	// Hydrate (temper inspect) must restore the same verdict.
+	r2, evs2, err := mgr.Load(ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Hydrate(r2, evs2)
+	if mgr.Hub.Get().Verified {
+		t.Fatal("hydrated snapshot must be unverified")
+	}
+}
+
+func TestExecutePassingEvaluatorIsVerified(t *testing.T) {
+	dir := t.TempDir()
+	initGit(t, dir)
+	cfg := config.Defaults()
+	cfg.Workspace.Root = dir
+	cfg.Reflex.Judge.Model = ""
+	cfg.Evaluator.Test = "true"
+	mgr, err := Open(cfg, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	mock := &provider.Mock{Name: "mock", Handler: func(provider.Request) provider.Result {
+		return provider.Result{Content: "done", Usage: provider.Usage{PromptTokens: 10, CompletionTokens: 5}}
+	}}
+	r, err := mgr.Execute(ctx, Options{Goal: "answer", Root: dir, Prov: mock, MaxSteps: 2})
+	if err != nil || r.State != StateCompleted {
+		t.Fatalf("want completed, got %q err=%v", r.State, err)
+	}
+	if !r.Verified {
+		t.Fatal("passing evaluator: run must be verified")
+	}
+}
+
+func TestExecuteFailingEvaluatorIsUnverified(t *testing.T) {
+	dir := t.TempDir()
+	initGit(t, dir)
+	cfg := config.Defaults()
+	cfg.Workspace.Root = dir
+	cfg.Reflex.Judge.Model = ""
+	cfg.Evaluator.Test = "false"
+	mgr, err := Open(cfg, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	mock := &provider.Mock{Name: "mock", Handler: func(provider.Request) provider.Result {
+		return provider.Result{Content: "done", Usage: provider.Usage{PromptTokens: 10, CompletionTokens: 5}}
+	}}
+	r, err := mgr.Execute(ctx, Options{Goal: "answer", Root: dir, Prov: mock, MaxSteps: 2})
+	if r.State == StateCompleted && r.Verified {
+		t.Fatal("failing evaluator must never be verified")
+	}
+	if r.State == StateCompleted && !r.Verified {
+		t.Fatal("unreachable: Done with a failing evaluator should not complete")
+	}
+}

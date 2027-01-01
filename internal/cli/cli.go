@@ -140,7 +140,7 @@ func continueCmd(plain, debug *bool, cfgPath *string) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(os.Stdout, "continued %s state=%s agent=%s\n", r.ID, r.State, r.Agent)
+				fmt.Fprintf(os.Stdout, "continued %s state=%s agent=%s verified=%v\n", r.ID, r.State, r.Agent, r.Verified)
 				return nil
 			}
 			go func() {
@@ -185,6 +185,9 @@ func inspectCmd(plain *bool, cfgPath *string) *cobra.Command {
 			}
 			mgr.Hydrate(r, evs)
 			if *plain || !isTTY() {
+				if r.State == run.StateCompleted {
+					fmt.Fprintf(os.Stdout, "%s state=%s verified=%v\n", r.ID, r.State, mgr.Hub.Get().Verified)
+				}
 				printEvents(os.Stdout, evs)
 				return nil
 			}
@@ -269,6 +272,39 @@ func versionCmd() *cobra.Command {
 	}
 }
 
+// evaluatorSuggestion returns a test command for a recognised project type
+// when no evaluator is configured. It never runs the command: the operator
+// opts in by setting evaluator.test/compile. Empty when unrecognised.
+func evaluatorSuggestion(root string) string {
+	switch {
+	case fileExists(filepath.Join(root, "go.mod")):
+		return "go test ./..."
+	case fileExists(filepath.Join(root, "Cargo.toml")):
+		return "cargo test"
+	case fileExists(filepath.Join(root, "package.json")):
+		return "npm test"
+	}
+	return ""
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+// warnNoEvaluator prints one line to stderr when a run starts with no
+// configured evaluator, so a finish is unverified by construction.
+func warnNoEvaluator(cfg config.Config, root string) {
+	if strings.TrimSpace(cfg.Evaluator.Test) != "" || strings.TrimSpace(cfg.Evaluator.Compile) != "" {
+		return
+	}
+	msg := "warning: no evaluator configured — a finish will be unverified"
+	if sug := evaluatorSuggestion(root); sug != "" {
+		msg += fmt.Sprintf(" (suggested: set evaluator.test: %q)", sug)
+	}
+	fmt.Fprintln(os.Stderr, msg)
+}
+
 func doRun(ctx context.Context, args []string, flags config.Flags) error {
 	loaded, err := config.Load(flags)
 	if err != nil {
@@ -305,6 +341,7 @@ func doRun(ctx context.Context, args []string, flags config.Flags) error {
 	}
 	mgr.ConfigFiles = loaded.Files
 	defer mgr.Close()
+	warnNoEvaluator(loaded.Config, root)
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 

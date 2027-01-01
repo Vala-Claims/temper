@@ -55,6 +55,8 @@ temper version
 
 On a TTY, `temper` and `temper run` open an OpenCode-style TUI (subscriber; runtime is source of truth). `--plain` logs events to stdout.
 
+A completed run is **verified** only when a configured evaluator (`evaluator.test` / `evaluator.compile`) passes on its finishing step; otherwise it is shown as `completed (unverified)` in the TUI and as `verified=false` by `temper inspect --plain` and `temper continue --plain`. With no evaluator configured, `temper run` warns at start and `temper doctor` lists the gap, suggesting a command for the project type (e.g. `go test ./...` for Go) — the suggestion is never run automatically. Set it in [`examples/temper.yaml`](examples/temper.yaml).
+
 `temper debug` (or `--debug` / `TEMPER_DEBUG=1`) writes verbose slog: provider probes, routing, each tool request/result, reflex assessments, judge skip/call, and state transitions. With the TUI, logs go to `.temper/debug.log` so the alt screen stays clean. `--plain --debug` also writes slog to stderr.
 
 ### VCTO snapshot preview

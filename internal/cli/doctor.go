@@ -32,6 +32,7 @@ type doctorReport struct {
 	Services   []doctorService        `json:"services,omitempty"`
 	Policies   []doctorPolicy         `json:"policies,omitempty"`
 	Workers    *doctorWorkers         `json:"workers,omitempty"`
+	Evaluator  *doctorEvaluator       `json:"evaluator,omitempty"`
 	Fixes      []string               `json:"fixes,omitempty"`
 	OK         bool                   `json:"ok"`
 }
@@ -51,6 +52,15 @@ type doctorSelected struct {
 	Agent    string `json:"agent,omitempty"`
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+}
+
+// doctorEvaluator reports whether a run finish can be verified at all.
+// Suggestion is a recognised-but-unrun command for the workspace.
+type doctorEvaluator struct {
+	Test       string `json:"test,omitempty"`
+	Compile    string `json:"compile,omitempty"`
+	Suggestion string `json:"suggestion,omitempty"`
+	Configured bool   `json:"configured"`
 }
 
 type doctorLedger struct {
@@ -149,6 +159,16 @@ func doctorCmd(cfgPath *string) *cobra.Command {
 				rep.Selected = &doctorSelected{Agent: agent, Provider: prov, Model: model}
 			}
 
+			rep.Evaluator = &doctorEvaluator{
+				Test:       loaded.Config.Evaluator.Test,
+				Compile:    loaded.Config.Evaluator.Compile,
+				Configured: strings.TrimSpace(loaded.Config.Evaluator.Test) != "" || strings.TrimSpace(loaded.Config.Evaluator.Compile) != "",
+			}
+			if !rep.Evaluator.Configured {
+				if root, rerr := loaded.Config.WorkspaceRoot(); rerr == nil {
+					rep.Evaluator.Suggestion = evaluatorSuggestion(root)
+				}
+			}
 			// Connectors without a live handshake: Slack reads its keychain
 			// entry, Linear reports the on-disk OAuth profile directory that
 			// the mcp-remote bridge maintains. Both are pure file/keychain
@@ -452,6 +472,13 @@ func doctorFixes(status provider.Status, rep doctorReport) []string {
 	}
 	if missing == len(harnesses) {
 		add("harnesses: none found (omp/opencode/cursor/Muse/codex) — run deploy/install-harnesses.sh or temper vcto setup --install-harnesses (cloud models only)")
+	}
+	if rep.Evaluator != nil && !rep.Evaluator.Configured {
+		if rep.Evaluator.Suggestion != "" {
+			add("evaluator: no test or compile command configured — finishes are unverified; set evaluator.test: " + strconv.Quote(rep.Evaluator.Suggestion))
+		} else {
+			add("evaluator: no test or compile command configured — finishes are unverified")
+		}
 	}
 	return fixes
 }

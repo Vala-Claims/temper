@@ -182,3 +182,18 @@ func TestFirstLine(t *testing.T) {
 		t.Fatalf("firstLine trim = %q", got)
 	}
 }
+
+func TestDoctorFixesEvaluator(t *testing.T) {
+	withDoctorHarness(t)
+	status := provider.Status{Candidates: []provider.Candidate{{ID: "ollama", Usable: true}}}
+	rep := doctorReport{GH: doctorGH{Found: true, Version: "gh version 2.47.0"},
+		Evaluator: &doctorEvaluator{Suggestion: "go test ./..."}}
+	joined := strings.Join(doctorFixes(status, rep), "\n")
+	if !strings.Contains(joined, "evaluator: no test or compile command") || !strings.Contains(joined, `go test ./...`) {
+		t.Fatalf("missing evaluator fix: %v", joined)
+	}
+	rep.Evaluator = &doctorEvaluator{Configured: true, Test: "go test ./..."}
+	if strings.Contains(strings.Join(doctorFixes(status, rep), "\n"), "evaluator:") {
+		t.Fatal("configured evaluator must not be a fix")
+	}
+}
