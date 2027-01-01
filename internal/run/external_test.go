@@ -541,3 +541,104 @@ func TestSidecarUserOnly(t *testing.T) {
 		t.Fatal("mixed")
 	}
 }
+
+func startExternal(t *testing.T, cfg config.Config, h *agent.Hermes, opts Options) (*Manager, context.CancelFunc, chan struct{}) {
+	t.Helper()
+	mgr, err := Open(cfg, cfg.Workspace.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mgr.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	opts.Agent, opts.SkipSpawn, opts.Hermes = "hermes", true, h
+	go func() {
+		defer close(done)
+		_, _ = mgr.Execute(ctx, opts)
+	}()
+	waitEvent(t, mgr, event.AgentStarted, 3*time.Second)
+	return mgr, cancel, done
+}
+
+func TestExternalSilenceStallsIntoRecovery(t *testing.T) {
+	dir := t.TempDir()
+	initGit(t, dir)
+	cfg := config.Defaults()
+	cfg.Workspace.Root = dir
+	cfg.Reflex.Mode = config.ReflexAuto
+	cfg.Reflex.Judge.Model = ""
+	cfg.Reflex.SilenceTimeout = 200 * time.Millisecond
+	cfg.Reflex.Detectors.Stagnation.Actions = 99
+	h := fakeHermes(t)
+	mgr, cancel, done := startExternal(t, cfg, h, Options{Root: dir})
+	defer func() { cancel(); <-done }()
+	h.Queue(agent.Ingest{Type: event.ToolRequested, Data: map[string]any{"tool": "shell", "args": "echo hi"}})
+	waitEvent(t, mgr, event.StagnationDetected, 5*time.Second)
+}
+
+func TestExternalApprovalWaitIsNotSilence(t *testing.T) {
+	dir := t.TempDir()
+	initGit(t, dir)
+	cfg := config.Defaults()
+	cfg.Workspace.Root = dir
+	cfg.Reflex.Mode = config.ReflexAuto
+	cfg.Reflex.Judge.Model = ""
+	cfg.Reflex.SilenceTimeout = 200 * time.Millisecond
+	h := fakeHermes(t)
+	mgr, cancel, done := startExternal(t, cfg, h, Options{Root: dir})
+	defer func() { cancel(); <-done }()
+	h.Queue(agent.Ingest{Type: event.UserMessage, Data: map[string]any{"text": "approve this", "kind": "approval"}})
+	waitEvent(t, mgr, event.AgentStarted, 3*time.Second)
+	time.Sleep(600 * time.Millisecond)
+	for _, ev := range mgr.Hub.Get().Events {
+		if ev.Type == event.StagnationDetected {
+			t.Fatalf("approval wait counted as silence")
+		}
+	}
+}
+
+func TestExternalStepLimitFails(t *testing.T) {
+	dir := t.TempDir()
+	initGit(t, dir)
+	cfg := config.Defaults()
+	cfg.Workspace.Root = dir
+	cfg.Reflex.Mode = config.ReflexOff
+	cfg.Reflex.Judge.Model = ""
+	cfg.Reflex.SilenceTimeout = time.Hour
+	h := fakeHermes(t)
+	mgr, cancel, done := startExternal(t, cfg, h, Options{Root: dir, MaxSteps: 1})
+	defer func() { cancel(); <-done }()
+	h.Queue(agent.Ingest{Type: event.ToolRequested, Data: map[string]any{"tool": "shell", "args": "echo one"}})
+	waitEvent(t, mgr, event.RunFailed, 5*time.Second)
+}
+
+func TestExternalPassingEvaluatorCompletes(t *testing.T) {
+	dir := t.TempDir()
+	initGit(t, dir)
+	cfg := config.Defaults()
+	cfg.Workspace.Root = dir
+	cfg.Reflex.Mode = config.ReflexOff
+	cfg.Reflex.Judge.Model = ""
+	cfg.Reflex.SilenceTimeout = time.Hour
+	cfg.Evaluator.Test = "true"
+	h := fakeHermes(t)
+	mgr, cancel, done := startExternal(t, cfg, h, Options{Root: dir})
+	defer func() { cancel(); <-done }()
+	h.Queue(agent.Ingest{Type: event.ToolRequested, Data: map[string]any{"tool": "shell", "args": "echo done"}})
+	waitEvent(t, mgr, event.RunCompleted, 5*time.Second)
+}
+
+func TestExternalBudgetUnenforcedWithoutUsage(t *testing.T) {
+	dir := t.TempDir()
+	initGit(t, dir)
+	cfg := config.Defaults()
+	cfg.Workspace.Root = dir
+	cfg.Reflex.Mode = config.ReflexOff
+	cfg.Reflex.Judge.Model = ""
+	cfg.Reflex.SilenceTimeout = time.Hour
+	h := fakeHermes(t)
+	mgr, cancel, done := startExternal(t, cfg, h, Options{Root: dir, MaxSteps: 1})
+	defer func() { cancel(); <-done }()
+	h.Queue(agent.Ingest{Type: event.ToolRequested, Data: map[string]any{"tool": "shell", "args": "echo one"}})
+	waitEvent(t, mgr, event.BudgetUnenforced, 5*time.Second)
+}

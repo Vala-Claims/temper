@@ -222,6 +222,9 @@ const (
 )
 
 type Reflex struct {
+	// SilenceTimeout marks an external agent stalled after this much
+	// wall time with no new poll events. Zero disables silence detection.
+	SilenceTimeout time.Duration `yaml:"silence_timeout"`
 	Mode      string          `yaml:"mode,omitempty"`
 	Detectors ReflexDetectors `yaml:"detectors"`
 	Recovery  []RecoveryStep  `yaml:"recovery"`
@@ -370,6 +373,7 @@ func Defaults() Config {
 			"cursor":   {Type: "cursor"},
 		},
 		Reflex: Reflex{
+			SilenceTimeout: 90 * time.Second,
 			Mode: ReflexAuto,
 			Detectors: ReflexDetectors{
 				RepeatedError:   DetectorThresh{Threshold: 3},
