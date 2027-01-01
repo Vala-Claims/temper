@@ -642,3 +642,30 @@ func TestExternalBudgetUnenforcedWithoutUsage(t *testing.T) {
 	h.Queue(agent.Ingest{Type: event.ToolRequested, Data: map[string]any{"tool": "shell", "args": "echo one"}})
 	waitEvent(t, mgr, event.BudgetUnenforced, 5*time.Second)
 }
+
+func TestExternalStagnationAfterRepeatedAssessments(t *testing.T) {
+	dir := t.TempDir()
+	initGit(t, dir)
+	cfg := config.Defaults()
+	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
+	cfg.Reflex.Mode = config.ReflexOff
+	cfg.Reflex.Judge.Model = ""
+	cfg.Reflex.SilenceTimeout = time.Hour
+	cfg.Reflex.Detectors.Stagnation.Actions = 2
+	// Single-assessment turns return Progressing early; force the
+	// non-progress path by making every assessment Uncertain via a
+	// huge early grace is not configurable, so queue enough distinct
+	// actions in one turn instead.
+	h := fakeHermes(t)
+	mgr, cancel, done := startExternal(t, cfg, h, Options{Root: dir})
+	defer func() { cancel(); <-done }()
+	// Six distinct non-exploratory actions clear the early grace
+	// (step > 4); with no workspace change each assessment is
+	// non-progressing, so Stagnation threshold 2 must fire.
+	for i := 0; i < 6; i++ {
+		h.Queue(agent.Ingest{Type: event.ToolRequested, Data: map[string]any{"tool": "shell", "args": fmt.Sprintf("echo %d", i)}})
+		time.Sleep(1200 * time.Millisecond)
+	}
+	waitEvent(t, mgr, event.StagnationDetected, 6*time.Second)
+}
