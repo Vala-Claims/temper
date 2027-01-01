@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -71,6 +72,7 @@ func TestExternalSkipsProvider(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Judge.Model = ""
 	mgr, err := Open(cfg, dir)
 	if err != nil {
@@ -104,6 +106,7 @@ func TestExternalAutoInjects(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Mode = config.ReflexAuto
 	cfg.Reflex.Judge.Model = ""
 	cfg.Reflex.Detectors.ActionCycle.Repetitions = 2
@@ -153,6 +156,7 @@ func TestExternalHumanDoesNotInject(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Mode = config.ReflexHuman
 	cfg.Reflex.Judge.Model = ""
 	cfg.Reflex.Detectors.ActionCycle.Repetitions = 2
@@ -204,6 +208,7 @@ func TestToggleModeAppliesPending(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Mode = config.ReflexHuman
 	cfg.Reflex.Judge.Model = ""
 	cfg.Reflex.Detectors.ActionCycle.Repetitions = 2
@@ -239,6 +244,7 @@ func TestExternalLiveOwnerHolds(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Mode = config.ReflexAuto
 	cfg.Reflex.Judge.Model = ""
 	cfg.Reflex.Detectors.ActionCycle.Repetitions = 2
@@ -315,6 +321,7 @@ func TestExternalIdleDoesNotStall(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Mode = config.ReflexAuto
 	cfg.Reflex.Judge.Model = ""
 	cfg.Reflex.Detectors.Stagnation.Actions = 2
@@ -346,6 +353,7 @@ func TestSidecarClassifiesUserTurns(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Judge.Model = ""
 	mgr, err := Open(cfg, dir)
 	if err != nil {
@@ -565,6 +573,7 @@ func TestExternalSilenceStallsIntoRecovery(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Mode = config.ReflexAuto
 	cfg.Reflex.Judge.Model = ""
 	cfg.Reflex.SilenceTimeout = 200 * time.Millisecond
@@ -581,6 +590,7 @@ func TestExternalApprovalWaitIsNotSilence(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Mode = config.ReflexAuto
 	cfg.Reflex.Judge.Model = ""
 	cfg.Reflex.SilenceTimeout = 200 * time.Millisecond
@@ -602,6 +612,7 @@ func TestExternalStepLimitFails(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Mode = config.ReflexOff
 	cfg.Reflex.Judge.Model = ""
 	cfg.Reflex.SilenceTimeout = time.Hour
@@ -617,6 +628,7 @@ func TestExternalPassingEvaluatorCompletes(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Mode = config.ReflexOff
 	cfg.Reflex.Judge.Model = ""
 	cfg.Reflex.SilenceTimeout = time.Hour
@@ -637,10 +649,24 @@ func TestExternalBudgetUnenforcedWithoutUsage(t *testing.T) {
 	cfg.Reflex.Judge.Model = ""
 	cfg.Reflex.SilenceTimeout = time.Hour
 	h := fakeHermes(t)
-	mgr, cancel, done := startExternal(t, cfg, h, Options{Root: dir, MaxSteps: 1})
+	mgr, cancel, done := startExternal(t, cfg, h, Options{Root: dir})
 	defer func() { cancel(); <-done }()
 	h.Queue(agent.Ingest{Type: event.ToolRequested, Data: map[string]any{"tool": "shell", "args": "echo one"}})
-	waitEvent(t, mgr, event.BudgetUnenforced, 5*time.Second)
+	waitEvent(t, mgr, event.RunFailed, 5*time.Second)
+	found := false
+	for _, ev := range mgr.Hub.Get().Events {
+		if ev.Type == event.RunFailed {
+			var d struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal(ev.Data, &d) == nil && strings.Contains(d.Error, "budget cannot be enforced") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("run.failed without budget-cannot-be-enforced reason")
+	}
 }
 
 func TestExternalStagnationAfterRepeatedAssessments(t *testing.T) {
@@ -648,6 +674,7 @@ func TestExternalStagnationAfterRepeatedAssessments(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
+	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Mode = config.ReflexOff
 	cfg.Reflex.Judge.Model = ""
