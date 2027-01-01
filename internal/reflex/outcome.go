@@ -105,6 +105,9 @@ func (s *RecoveryStats) Reorder(reason string, fixed []string) ([]string, string
 			out = append(out, a)
 		}
 	}
+	if equalOrder(out, fixed) {
+		return out, ""
+	}
 	why := "history for " + reason + ": "
 	for i, c := range scored {
 		if i > 0 {
@@ -113,4 +116,16 @@ func (s *RecoveryStats) Reorder(reason string, fixed []string) ([]string, string
 		why += c.action + " " + fmt.Sprint(int(c.rate*100)) + "% (" + fmt.Sprint(byAction[c.action].Success) + "/" + fmt.Sprint(byAction[c.action].Total) + ")"
 	}
 	return out, why
+}
+
+func equalOrder(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

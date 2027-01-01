@@ -56,6 +56,25 @@ func TestScorePendingOutcomeEarlyWhenRunEnds(t *testing.T) {
 	if m.sess.pendingOutcome != nil {
 		t.Fatal("ending must clear pending outcome")
 	}
+	evs, err := m.Store.ListEvents(context.Background(), m.rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, ev := range evs {
+		if ev.Type != event.RecoveryOutcome {
+			continue
+		}
+		var d struct {
+			Result string `json:"result"`
+		}
+		if json.Unmarshal(ev.Data, &d) == nil && d.Result == "early" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no stored early outcome in %v", evs)
+	}
 }
 
 func TestScorePendingOutcomeStoresResult(t *testing.T) {
