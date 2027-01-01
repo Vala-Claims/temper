@@ -112,7 +112,7 @@ func TestPatchConfined(t *testing.T) {
 
 func TestShellAskGate(t *testing.T) {
 	root := t.TempDir()
-	tools := NativeTools(root, time.Second, ShellPolicy{Policy: "ask", OnAsk: func(string) bool { return false }})
+	tools := NativeTools(root, time.Second, ShellPolicy{Policy: "ask", OnAsk: func(context.Context, string) bool { return false }})
 	sh, _ := Lookup(tools, "shell")
 	if _, _, err := sh.Run(context.Background(), json.RawMessage(`{"command":"touch x"}`)); err == nil {
 		t.Fatal("ask gate rejected, command still ran")
@@ -120,7 +120,7 @@ func TestShellAskGate(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "x")); !os.IsNotExist(err) {
 		t.Fatal("rejected command created x")
 	}
-	tools = NativeTools(root, time.Second, ShellPolicy{Policy: "ask", OnAsk: func(string) bool { return true }})
+	tools = NativeTools(root, time.Second, ShellPolicy{Policy: "ask", OnAsk: func(context.Context, string) bool { return true }})
 	sh, _ = Lookup(tools, "shell")
 	if _, _, err := sh.Run(context.Background(), json.RawMessage(`{"command":"touch y"}`)); err != nil {
 		t.Fatal(err)

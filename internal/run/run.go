@@ -922,7 +922,7 @@ func (m *Manager) emit(ctx context.Context, typ, actor string, data any) {
 		Type:      typ,
 		Timestamp: time.Now().UTC(),
 		Actor:     actor,
-		Data:      store.Encode(data),
+		Data:      json.RawMessage(agent.RedactSecrets(string(store.Encode(data)), m.Cfg.Shell.Secrets)),
 	}
 	if err := m.Store.AppendEvent(ctx, ev); err != nil {
 		m.Log.Error("append event", "err", err, "type", typ)
@@ -1230,8 +1230,7 @@ func (m *Manager) shellPolicy() agent.ShellPolicy {
 				"command": agent.RedactSecrets(command, m.Cfg.Shell.Secrets), "decision": decision,
 			})
 		},
-		OnAsk: func(command string) bool {
-			ctx := context.Background()
+		OnAsk: func(ctx context.Context, command string) bool {
 			_ = m.transition(ctx, StateWaitingHuman)
 			m.emit(ctx, event.ShellDecision, "shell", map[string]any{
 				"command": agent.RedactSecrets(command, m.Cfg.Shell.Secrets), "decision": "ask",
@@ -1240,6 +1239,8 @@ func (m *Manager) shellPolicy() agent.ShellPolicy {
 				select {
 				case <-m.sess.approve:
 					return true
+				case <-ctx.Done():
+					return false
 				case <-time.After(200 * time.Millisecond):
 					// waitApprove-style poll: an approval posted to the
 					// buffered channel is consumed here, exactly as

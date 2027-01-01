@@ -31,7 +31,7 @@ type ShellPolicy struct {
 	OnDecide func(command, decision string)
 	// OnAsk gates an "ask" decision: return false to skip the command.
 	// Nil means record and run, preserving unattended behaviour.
-	OnAsk func(command string) bool
+	OnAsk func(ctx context.Context, command string) bool
 }
 
 func NativeTools(root string, timeout time.Duration, pol ShellPolicy) []Tool {
@@ -88,7 +88,7 @@ func shellTool(root string, timeout time.Duration, pol ShellPolicy) Tool {
 			if decision == "deny" {
 				return "", nil, fmt.Errorf("command denied by shell policy")
 			}
-			if decision == "ask" && pol.OnAsk != nil && !pol.OnAsk(in.Command) {
+			if decision == "ask" && pol.OnAsk != nil && !pol.OnAsk(ctx, in.Command) {
 				return "", nil, fmt.Errorf("command rejected at shell policy ask")
 			}
 			ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -165,7 +165,6 @@ func writeTool(root string, pol ShellPolicy) Tool {
 				return "", nil, err
 			}
 			rel, _ := filepath.Rel(root, p)
-			_ = RedactSecrets(in.Content, pol.Secrets)
 			return "wrote " + rel, []string{rel}, nil
 		},
 	}
