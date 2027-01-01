@@ -69,7 +69,14 @@ var replayFixtures = []replayFixture{
 // TestReplayFixtures is the detector calibration harness: it replays the
 // labelled fixtures and fails on any false positive / false negative.
 func TestReplayFixtures(t *testing.T) {
+	type outcome struct{ hit, fp bool }
+	byDetector := map[string]*outcome{}
 	for _, f := range replayFixtures {
+		if f.detector != "" {
+			if _, ok := byDetector[f.detector]; !ok {
+				byDetector[f.detector] = &outcome{}
+			}
+		}
 		t.Run(f.name, func(t *testing.T) {
 			e := NewEngine(2, 3, 20000, 6, true)
 			var last Assessment
@@ -99,6 +106,11 @@ func TestReplayFixtures(t *testing.T) {
 				if last.State == Looping || last.State == Stalled || last.State == Regressing {
 					t.Fatalf("false positive: %s (%v) on progressing fixture", last.State, last.Reasons)
 				}
+				for _, r := range last.Reasons {
+					if o, ok := byDetector[r]; ok {
+						o.fp = true
+					}
+				}
 				return
 			}
 			if last.State != f.want {
@@ -107,7 +119,15 @@ func TestReplayFixtures(t *testing.T) {
 			if f.detector != "" && !containsReason(last.Reasons, f.detector) {
 				t.Fatalf("want detector %q in %v", f.detector, last.Reasons)
 			}
+			if f.detector != "" {
+				byDetector[f.detector].hit = true
+			}
 		})
+	}
+	for _, d := range []string{"repeated-error", "test-stagnation", "repeated-action"} {
+		if o, ok := byDetector[d]; ok {
+			t.Logf("detector %s: labelled hits=%v falsePositive=%v", d, o.hit, o.fp)
+		}
 	}
 }
 
