@@ -21,6 +21,9 @@ type Run struct {
 	Model     string
 	Workspace string
 	Archived  bool
+	// Verified is true only when a completed run's finishing step ran a
+	// configured evaluator and every command passed.
+	Verified  bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -57,6 +60,7 @@ CREATE TABLE IF NOT EXISTS runs (
 	model TEXT NOT NULL DEFAULT '',
 	workspace TEXT NOT NULL DEFAULT '',
 	archived INTEGER NOT NULL DEFAULT 0,
+	verified INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
@@ -80,6 +84,10 @@ CREATE INDEX IF NOT EXISTS events_run_seq ON events(run_id, sequence);
 		!strings.Contains(err.Error(), "duplicate column") {
 		return err
 	}
+	if _, err := s.db.Exec(`ALTER TABLE runs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
 	return nil
 }
 
@@ -89,9 +97,9 @@ func (s *Store) CreateRun(ctx context.Context, r Run) error {
 	}
 	r.UpdatedAt = r.CreatedAt
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO runs (id, goal, state, agent, provider, model, workspace, archived, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, r.Goal, r.State, r.Agent, r.Provider, r.Model, r.Workspace, boolInt(r.Archived),
+INSERT INTO runs (id, goal, state, agent, provider, model, workspace, archived, verified, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, r.Goal, r.State, r.Agent, r.Provider, r.Model, r.Workspace, boolInt(r.Archived), boolInt(r.Verified),
 		r.CreatedAt.Format(time.RFC3339Nano), r.UpdatedAt.Format(time.RFC3339Nano))
 	return err
 }
@@ -99,9 +107,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 func (s *Store) UpdateRun(ctx context.Context, r Run) error {
 	r.UpdatedAt = time.Now().UTC()
 	_, err := s.db.ExecContext(ctx, `
-UPDATE runs SET goal = ?, state = ?, agent = ?, provider = ?, model = ?, workspace = ?, archived = ?, updated_at = ?
+UPDATE runs SET goal = ?, state = ?, agent = ?, provider = ?, model = ?, workspace = ?, archived = ?, verified = ?, updated_at = ?
 WHERE id = ?`,
-		r.Goal, r.State, r.Agent, r.Provider, r.Model, r.Workspace, boolInt(r.Archived),
+		r.Goal, r.State, r.Agent, r.Provider, r.Model, r.Workspace, boolInt(r.Archived), boolInt(r.Verified),
 		r.UpdatedAt.Format(time.RFC3339Nano), r.ID)
 	return err
 }
@@ -132,15 +140,16 @@ func boolInt(b bool) int {
 func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 	var r Run
 	var created, updated string
-	var archived int
+	var archived, verified int
 	err := s.db.QueryRowContext(ctx, `
-SELECT id, goal, state, agent, provider, model, workspace, archived, created_at, updated_at
+SELECT id, goal, state, agent, provider, model, workspace, archived, verified, created_at, updated_at
 FROM runs WHERE id = ?`, id).Scan(
-		&r.ID, &r.Goal, &r.State, &r.Agent, &r.Provider, &r.Model, &r.Workspace, &archived, &created, &updated)
+		&r.ID, &r.Goal, &r.State, &r.Agent, &r.Provider, &r.Model, &r.Workspace, &archived, &verified, &created, &updated)
 	if err != nil {
 		return Run{}, err
 	}
 	r.Archived = archived != 0
+	r.Verified = verified != 0
 	r.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
 	r.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
 	return r, nil
@@ -154,7 +163,7 @@ func (s *Store) ListRecent(ctx context.Context, limit int) ([]Run, error) {
 		return nil, fmt.Errorf("runs list requires a limit between 1 and 1000")
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, goal, state, agent, provider, model, workspace, archived, created_at, updated_at
+SELECT id, goal, state, agent, provider, model, workspace, archived, verified, created_at, updated_at
 FROM runs ORDER BY created_at DESC, id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -164,11 +173,12 @@ FROM runs ORDER BY created_at DESC, id DESC LIMIT ?`, limit)
 	for rows.Next() {
 		var r Run
 		var created, updated string
-		var archived int
-		if err := rows.Scan(&r.ID, &r.Goal, &r.State, &r.Agent, &r.Provider, &r.Model, &r.Workspace, &archived, &created, &updated); err != nil {
+		var archived, verified int
+		if err := rows.Scan(&r.ID, &r.Goal, &r.State, &r.Agent, &r.Provider, &r.Model, &r.Workspace, &archived, &verified, &created, &updated); err != nil {
 			return nil, err
 		}
 		r.Archived = archived != 0
+		r.Verified = verified != 0
 		r.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
 		r.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
 		out = append(out, r)

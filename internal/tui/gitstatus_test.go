@@ -49,7 +49,8 @@ func TestFooterGitLine(t *testing.T) {
 func TestNoteDone(t *testing.T) {
 	var m Model
 	running := Snapshot{Done: false}
-	doneOK := Snapshot{Done: true, State: "completed"}
+	doneOK := Snapshot{Done: true, State: "completed", Verified: true}
+	doneUnverified := Snapshot{Done: true, State: "completed"}
 	doneFail := Snapshot{Done: true, State: "failed"}
 	if m.noteDone(running) {
 		t.Fatal("not-done fired")
@@ -74,6 +75,14 @@ func TestNoteDone(t *testing.T) {
 	}
 	if out := stripANSI(m.footer(Snapshot{})); !strings.Contains(out, "run failed — see log") {
 		t.Fatalf("footer missing done notice:\n%s", out)
+	}
+	var m2 Model
+	_ = m2.noteDone(running)
+	if !m2.noteDone(doneUnverified) {
+		t.Fatal("unverified done did not fire")
+	}
+	if m2.hint != "run complete — unverified (no evaluator passed)" {
+		t.Fatalf("unverified hint %q", m2.hint)
 	}
 	// Attaching to an already-finished run never bells.
 	var attached Model

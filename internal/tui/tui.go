@@ -250,6 +250,8 @@ func (m *Model) noteDone(snap Snapshot) bool {
 	m.notifiedDone = true
 	if strings.Contains(snap.State, "fail") {
 		m.hint = "run failed — see log"
+	} else if snap.State == "completed" && !snap.Verified {
+		m.hint = "run complete — unverified (no evaluator passed)"
 	} else {
 		m.hint = "run complete"
 	}
@@ -1309,8 +1311,16 @@ func (m Model) viewRun() string {
 	if goal == "" {
 		goal = "—"
 	}
+	state := snap.State
+	if snap.State == "completed" {
+		if snap.Verified {
+			state = "completed (verified)"
+		} else {
+			state = "completed (unverified)"
+		}
+	}
 	header := fmt.Sprintf("TEMPER  ·  %s  ·  %s  ·  %s  ·  %s  ·  %s  ·  %s  ·  %s",
-		short(snap.RunID, 14), snap.State, agentName, short(goal, 36), paneLabel(m.pane), scrollLabel(m), nz(prov, "—"))
+		short(snap.RunID, 14), state, agentName, short(goal, 36), paneLabel(m.pane), scrollLabel(m), nz(prov, "—"))
 	var b strings.Builder
 	b.WriteString(headerStyle.Render(header))
 	b.WriteString("\n")
@@ -1394,6 +1404,7 @@ func (m Model) statusOverlay() string {
 	}
 	body := fmt.Sprintf(`run        %s
 state      %s
+verified   %v
 goal       %s
 active     %s
 agent      %s
@@ -1412,7 +1423,7 @@ session    %s
 sessions   %d
 attach     %s
 judge      %s`,
-		snap.RunID, snap.State, snap.Goal, nz(snap.ActiveGoal, snap.Goal), nz(snap.Agent, m.agent), nz(snap.Provider, m.provider), nz(snap.Model, m.model), nz(routing, "—"), snap.Workspace,
+		snap.RunID, snap.State, snap.Verified, snap.Goal, nz(snap.ActiveGoal, snap.Goal), nz(snap.Agent, m.agent), nz(snap.Provider, m.provider), nz(snap.Model, m.model), nz(routing, "—"), snap.Workspace,
 		snap.BudgetUsed, snap.BudgetMax, snap.TokensPrompt, snap.TokensCompletion, snap.TokensJudge,
 		snap.Reflex.State, strings.Join(snap.Reflex.Reasons, ", "),
 		nz(snap.RecoveryRung, "—"), nz(snap.PendingRecovery, "—"), nz(promptQueueLabel(snap), "—"), nz(snap.ReflexMode, "human"),
