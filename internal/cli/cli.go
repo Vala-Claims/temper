@@ -191,7 +191,7 @@ func inspectCmd(plain *bool, cfgPath *string) *cobra.Command {
 				if r.State == run.StateCompleted {
 					fmt.Fprintf(os.Stdout, "%s state=%s verified=%v\n", r.ID, r.State, snap.Verified)
 				}
-				if snap.BudgetMax > 0 {
+				if snap.BudgetMax > 0 || snap.BudgetUsed > 0 || snap.CostEstimate {
 					fmt.Fprintf(os.Stdout, "cost=%.4f budget=%.2f%s\n", snap.BudgetUsed, snap.BudgetMax, map[bool]string{true: " (estimate)", false: ""}[snap.CostEstimate])
 				}
 				printRecoveryStats(os.Stdout, evs)

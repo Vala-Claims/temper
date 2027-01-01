@@ -861,8 +861,13 @@ func (m *Manager) Hydrate(r store.Run, evs []event.Event) {
 			var d struct {
 				Tokens provider.Usage `json:"tokens"`
 			}
-			if json.Unmarshal(ev.Data, &d) == nil && d.Tokens.PromptTokens+d.Tokens.CompletionTokens > 0 {
-				ledger.Observe(called.Provider, called.Model, d.Tokens.PromptTokens, d.Tokens.CompletionTokens, 0, nil)
+			if json.Unmarshal(ev.Data, &d) == nil {
+				s.TokensPrompt += d.Tokens.PromptTokens
+				s.TokensCompletion += d.Tokens.CompletionTokens
+				s.TokensWorker = s.TokensPrompt + s.TokensCompletion
+				if d.Tokens.PromptTokens+d.Tokens.CompletionTokens > 0 {
+					ledger.Observe(called.Provider, called.Model, d.Tokens.PromptTokens, d.Tokens.CompletionTokens, 0, nil)
+				}
 			}
 		case event.RunCompleted:
 			var d struct {

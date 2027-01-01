@@ -64,3 +64,21 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 	}
 	return b
 }
+
+func TestHydrateRestoresTokenTotals(t *testing.T) {
+	cfg := config.Defaults()
+	mgr, err := Open(cfg, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	evs := []event.Event{
+		{Type: event.ModelCalled, Data: mustJSON(t, map[string]any{"model": "gpt-5", "provider": "openai"})},
+		{Type: event.ModelCompleted, Data: mustJSON(t, map[string]any{"tokens": map[string]any{"PromptTokens": 700, "CompletionTokens": 300}})},
+	}
+	mgr.Hydrate(store.Run{ID: "r3", Goal: "x", State: "running"}, evs)
+	snap := mgr.Hub.Get()
+	if snap.TokensPrompt != 700 || snap.TokensCompletion != 300 || snap.TokensWorker != 1000 {
+		t.Fatalf("token totals lost: %+v", snap)
+	}
+}
