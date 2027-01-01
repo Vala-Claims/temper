@@ -75,3 +75,19 @@ func TestScoredCandidatesRanks(t *testing.T) {
 		t.Fatalf("selected score should mirror its considered entry: %+v", d)
 	}
 }
+
+func TestSelectRankingStartsWithSelectedProvider(t *testing.T) {
+	cfg := config.Defaults()
+	st := provider.Status{Candidates: []provider.Candidate{
+		{ID: "openai", Usable: true, HasKey: true, Live: true},
+		{ID: "anthropic", Usable: true, HasKey: true, Live: true},
+		{ID: "ollama", Usable: true},
+	}}
+	d := SelectWithStatus(cfg, "", "openai", "", st)
+	if len(d.Considered) == 0 || d.Considered[0].Provider != "openai" {
+		t.Fatalf("ranking must start with selected: %+v", d.Considered)
+	}
+	if d.Selected.Score != d.Considered[0].Score {
+		t.Fatalf("selected score %v != top %v", d.Selected.Score, d.Considered[0].Score)
+	}
+}

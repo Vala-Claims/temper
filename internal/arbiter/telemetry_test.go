@@ -16,7 +16,7 @@ func TestRunTelemetryRoundTrip(t *testing.T) {
 		PromptTokens:     100,
 		CompletionTokens: 50,
 		LatencyMs:        1200,
-		CostUSD:          CostUSD(100, 50),
+		CostUSD:          CostUSD(100, 50, EstimatePrice),
 		TestsPassed:      3,
 		TestsFailed:      1,
 		ToolErrors:       map[string]int{"shell:exit-1": 2},
@@ -34,7 +34,7 @@ func TestRunTelemetryRoundTrip(t *testing.T) {
 	if out.RunID != "r1" || out.Provider != "zai" || out.ToolErrors["shell:exit-1"] != 2 {
 		t.Fatalf("%+v", out)
 	}
-	if out.Accepted == nil || !*out.Accepted || out.CostUSD != CostUSD(100, 50) {
+	if out.Accepted == nil || !*out.Accepted || out.CostUSD != CostUSD(100, 50, EstimatePrice) {
 		t.Fatalf("%+v", out)
 	}
 }
