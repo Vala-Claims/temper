@@ -1230,5 +1230,22 @@ func (m *Manager) shellPolicy() agent.ShellPolicy {
 				"command": agent.RedactSecrets(command, m.Cfg.Shell.Secrets), "decision": decision,
 			})
 		},
+		OnAsk: func(command string) bool {
+			ctx := context.Background()
+			_ = m.transition(ctx, StateWaitingHuman)
+			m.emit(ctx, event.ShellDecision, "shell", map[string]any{
+				"command": agent.RedactSecrets(command, m.Cfg.Shell.Secrets), "decision": "ask",
+			})
+			for {
+				select {
+				case <-m.sess.approve:
+					return true
+				case <-time.After(200 * time.Millisecond):
+					// waitApprove-style poll: an approval posted to the
+					// buffered channel is consumed here, exactly as
+					// recovery approval is.
+				}
+			}
+		},
 	}
 }

@@ -29,6 +29,9 @@ type ShellPolicy struct {
 	EnvAllow []string
 	Secrets  []string
 	OnDecide func(command, decision string)
+	// OnAsk gates an "ask" decision: return false to skip the command.
+	// Nil means record and run, preserving unattended behaviour.
+	OnAsk func(command string) bool
 }
 
 func NativeTools(root string, timeout time.Duration, pol ShellPolicy) []Tool {
@@ -40,8 +43,8 @@ func NativeTools(root string, timeout time.Duration, pol ShellPolicy) []Tool {
 		readTool(root, pol),
 		writeTool(root, pol),
 		patchTool(root, pol),
-		searchTool(root),
-		gitTool(root, timeout),
+		searchTool(root, pol),
+		gitTool(root, timeout, pol),
 	}
 }
 
@@ -84,6 +87,9 @@ func shellTool(root string, timeout time.Duration, pol ShellPolicy) Tool {
 			}
 			if decision == "deny" {
 				return "", nil, fmt.Errorf("command denied by shell policy")
+			}
+			if decision == "ask" && pol.OnAsk != nil && !pol.OnAsk(in.Command) {
+				return "", nil, fmt.Errorf("command rejected at shell policy ask")
 			}
 			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
@@ -179,7 +185,7 @@ func patchTool(root string, pol ShellPolicy) Tool {
 			if err := json.Unmarshal(args, &in); err != nil {
 				return "", nil, err
 			}
-			for _, f := range changedFromDiff(in.Diff) {
+			for _, f := range diffPaths(in.Diff) {
 				if _, err := confined(root, f); err != nil {
 					return "", nil, fmt.Errorf("patch path escapes workspace: %s", f)
 				}
@@ -197,7 +203,7 @@ func patchTool(root string, pol ShellPolicy) Tool {
 	}
 }
 
-func searchTool(root string) Tool {
+func searchTool(root string, pol ShellPolicy) Tool {
 	return Tool{
 		Spec: provider.ToolSpec{
 			Name:        "search",
@@ -223,7 +229,7 @@ func searchTool(root string) Tool {
 			cmd := exec.CommandContext(ctx, "rg", "-n", "--hidden", "--glob", "!.git", "--glob", "!.temper", in.Pattern, scope)
 			out, err := cmd.CombinedOutput()
 			if err == nil {
-				return string(out), nil, nil
+				return RedactSecrets(string(out), pol.Secrets), nil, nil
 			}
 			cmd = exec.CommandContext(ctx, "grep", "-RIn", "--exclude-dir=.git", "--exclude-dir=.temper", in.Pattern, scope)
 			out, err = cmd.CombinedOutput()
@@ -231,14 +237,14 @@ func searchTool(root string) Tool {
 				if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
 					return "", nil, nil
 				}
-				return string(out), nil, err
+				return RedactSecrets(string(out), pol.Secrets), nil, err
 			}
-			return string(out), nil, nil
+			return RedactSecrets(string(out), pol.Secrets), nil, nil
 		},
 	}
 }
 
-func gitTool(root string, timeout time.Duration) Tool {
+func gitTool(root string, timeout time.Duration, pol ShellPolicy) Tool {
 	return Tool{
 		Spec: provider.ToolSpec{
 			Name:        "git",
@@ -265,7 +271,7 @@ func gitTool(root string, timeout time.Duration) Tool {
 			cmd := exec.CommandContext(ctx, "git", in.Args...)
 			cmd.Dir = root
 			out, err := cmd.CombinedOutput()
-			return string(out), nil, err
+			return RedactSecrets(string(out), pol.Secrets), nil, err
 		},
 	}
 }
@@ -350,9 +356,46 @@ func shellDecision(command string, pol ShellPolicy) string {
 
 func changedFromDiff(diff string) []string {
 	var files []string
+	for _, f := range diffPaths(diff) {
+		files = append(files, f)
+	}
+	return files
+}
+
+// diffPaths returns every path a diff can touch: +++ / --- targets and
+// diff --git pairs, with a/ b/ prefixes and /dev/null dropped. A path
+// without a b/ prefix is still a path, so it must be confined too.
+func diffPaths(diff string) []string {
+	var files []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		p = strings.TrimSpace(strings.Trim(p, `"'`))
+		if p == "" || p == "/dev/null" {
+			return
+		}
+		for _, pre := range []string{"a/", "b/"} {
+			if strings.HasPrefix(p, pre) {
+				p = strings.TrimPrefix(p, pre)
+				break
+			}
+		}
+		if !seen[p] {
+			seen[p] = true
+			files = append(files, p)
+		}
+	}
 	for _, line := range strings.Split(diff, "\n") {
-		if strings.HasPrefix(line, "+++ b/") {
-			files = append(files, strings.TrimPrefix(line, "+++ b/"))
+		switch {
+		case strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "--- "):
+			add(strings.TrimSpace(line[4:]))
+		case strings.HasPrefix(line, "diff --git "):
+			parts := strings.Fields(line[len("diff --git "):])
+			for _, p := range parts {
+				add(p)
+			}
+		case strings.HasPrefix(line, "rename to "), strings.HasPrefix(line, "copy to "):
+			add(strings.TrimSpace(line[len("rename to "):]))
+			add(strings.TrimSpace(line[len("copy to "):]))
 		}
 	}
 	return files

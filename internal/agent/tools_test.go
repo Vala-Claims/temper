@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -106,5 +107,47 @@ func TestPatchConfined(t *testing.T) {
 	diff := "--- a/../evil\n+++ b/../evil\n@@ -0,0 +1 @@\n+x\n"
 	if _, _, err := p.Run(context.Background(), json.RawMessage(`{"diff":"`+diff+`"}`)); err == nil {
 		t.Fatal("patch outside root accepted")
+	}
+}
+
+func TestShellAskGate(t *testing.T) {
+	root := t.TempDir()
+	tools := NativeTools(root, time.Second, ShellPolicy{Policy: "ask", OnAsk: func(string) bool { return false }})
+	sh, _ := Lookup(tools, "shell")
+	if _, _, err := sh.Run(context.Background(), json.RawMessage(`{"command":"touch x"}`)); err == nil {
+		t.Fatal("ask gate rejected, command still ran")
+	}
+	if _, err := os.Stat(filepath.Join(root, "x")); !os.IsNotExist(err) {
+		t.Fatal("rejected command created x")
+	}
+	tools = NativeTools(root, time.Second, ShellPolicy{Policy: "ask", OnAsk: func(string) bool { return true }})
+	sh, _ = Lookup(tools, "shell")
+	if _, _, err := sh.Run(context.Background(), json.RawMessage(`{"command":"touch y"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "y")); err != nil {
+		t.Fatal("approved command did not run")
+	}
+}
+
+func TestPatchConfinesNonBPaths(t *testing.T) {
+	root := t.TempDir()
+	tools := NativeTools(root, time.Second, ShellPolicy{})
+	p, _ := Lookup(tools, "patch")
+	for _, diff := range []string{
+		"diff --git a/x b/../evil\n--- a/x\n+++ b/../evil\n@@ -0,0 +1 @@\n+x\n",
+		"--- a/x\n+++ /etc/evil\n@@ -0,0 +1 @@\n+x\n",
+		"diff --git a/x b/x\nrename to ../evil\n",
+	} {
+		if _, _, err := p.Run(context.Background(), json.RawMessage(`{"diff":"`+diff+`"}`)); err == nil {
+			t.Fatalf("patch accepted %q", diff)
+		}
+	}
+}
+
+func TestRedactSecretsFormats(t *testing.T) {
+	in := "token=sk-abcdefghijklmnopqrstuvwxyz AKIA1234567890ABCDEF ghp_abcdefghijklmnopqrstuvwx"
+	if got := RedactSecrets(in, nil); strings.Contains(got, "sk-") || strings.Contains(got, "AKIA") {
+		t.Fatalf("formats not redacted: %q", got)
 	}
 }
