@@ -79,18 +79,21 @@ func reflexUplift(tb testing.TB, iters int) (on, off int) {
 	return on, off
 }
 
-// TestReflexUplift is the maintained check that recovery intervention beats
-// detection-only on a loop scenario. The benchmark below reports the rates.
-func TestReflexUplift(t *testing.T) {
+// TestReflexPromptDelivery is a prompt-delivery / wiring test, not an
+// uplift measurement: the mock only fixes the flag when a message contains
+// "Re-anchor on goal:", which recoveryPrompt always emits, so reflex-on
+// must complete and reflex-off must not. It proves the recovery prompt
+// reaches the agent; it says nothing about a real model.
+func TestReflexPromptDelivery(t *testing.T) {
 	on, off := reflexUplift(t, 2)
-	t.Logf("reflex on %d/2 completed, off %d/2 completed", on, off)
+	t.Logf("prompt delivered: reflex on %d/2 completed, off %d/2 completed", on, off)
 	if on <= off {
-		t.Fatalf("expected uplift with reflex on (on=%d off=%d)", on, off)
+		t.Fatalf("expected prompt delivery with reflex on (on=%d off=%d)", on, off)
 	}
 }
 
-// BenchmarkReflexCompletion measures completion rate with reflex enabled vs
-// disabled over fixed loop-then-fix scenarios. It reports rates, not ns/op.
+// BenchmarkReflexCompletion is the same mock wiring check at 6 iterations.
+// It reports prompt-delivery rates, not ns/op, and is not uplift evidence.
 func BenchmarkReflexCompletion(b *testing.B) {
 	const iters = 6
 	on, off := reflexUplift(b, iters)
