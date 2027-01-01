@@ -602,11 +602,11 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 					})
 					break
 				}
-				action, ok := s.ladder.NextFor(assess, m.recoveryStats(ctx, emit))
+				action, ok, why := s.ladder.NextFor(assess, m.recoveryStats(ctx, emit))
 				if !ok {
 					return m.fail(ctx, fmt.Errorf("recovery exhausted"))
 				}
-				if err := m.offerRecovery(ctx, action, assess, emit); err != nil {
+				if err := m.offerRecovery(ctx, action, assess, why, emit); err != nil {
 					return m.rec, err
 				}
 			}
@@ -808,13 +808,16 @@ func recoverySummary(s *session, cfg config.Config) string {
 	return reflex.SummarizeAttempts(actions, errors, s.ladder.AttemptLedger(), s.ladder.Order(), failRun).Render()
 }
 
-func (m *Manager) offerRecovery(ctx context.Context, action string, assess reflex.Assessment, emit func(string, string, any)) error {
+func (m *Manager) offerRecovery(ctx context.Context, action string, assess reflex.Assessment, why string, emit func(string, string, any)) error {
 	if err := m.transition(ctx, StateRecovering); err != nil {
 		return err
 	}
 	pending := m.mode() == config.ReflexHuman || action == "human"
 	summary := recoverySummary(m.sess, m.Cfg)
 	payload := map[string]any{"action": action, "pending": pending}
+	if why != "" {
+		payload["why"] = why
+	}
 	if summary != "" {
 		payload["summary"] = summary
 	}

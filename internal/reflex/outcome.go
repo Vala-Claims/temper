@@ -1,6 +1,9 @@
 package reflex
 
-import "sort"
+import (
+	"fmt"
+	"sort"
+)
 
 // OutcomeWindow is how many assessments after a recovery action must pass
 // before it is scored: the first Progressing (or Complete) assessment
@@ -64,14 +67,15 @@ func (s *RecoveryStats) Add(o RecoveryOutcome) {
 
 // Reorder returns the fixed order with actions having >= MinOutcomeSamples
 // outcomes for reason moved ahead by success rate (descending), ties keep
-// fixed order. With fewer samples the fixed order is returned unchanged.
-func (s *RecoveryStats) Reorder(reason string, fixed []string) []string {
+// fixed order, plus a human-readable why. With fewer samples the fixed
+// order is returned unchanged and why is "".
+func (s *RecoveryStats) Reorder(reason string, fixed []string) ([]string, string) {
 	if s == nil || len(fixed) == 0 {
-		return fixed
+		return fixed, ""
 	}
 	byAction := s.ByReasonAction[reason]
 	if len(byAction) == 0 {
-		return fixed
+		return fixed, ""
 	}
 	type cand struct {
 		action string
@@ -87,7 +91,7 @@ func (s *RecoveryStats) Reorder(reason string, fixed []string) []string {
 		scored = append(scored, cand{action: a, rate: c.Rate(), idx: idx})
 	}
 	if len(scored) == 0 {
-		return fixed
+		return fixed, ""
 	}
 	sort.SliceStable(scored, func(i, j int) bool { return scored[i].rate > scored[j].rate })
 	seen := map[string]bool{}
@@ -101,5 +105,12 @@ func (s *RecoveryStats) Reorder(reason string, fixed []string) []string {
 			out = append(out, a)
 		}
 	}
-	return out
+	why := "history for " + reason + ": "
+	for i, c := range scored {
+		if i > 0 {
+			why += ", "
+		}
+		why += c.action + " " + fmt.Sprint(int(c.rate*100)) + "% (" + fmt.Sprint(byAction[c.action].Success) + "/" + fmt.Sprint(byAction[c.action].Total) + ")"
+	}
+	return out, why
 }

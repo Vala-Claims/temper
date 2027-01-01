@@ -22,7 +22,7 @@ func TestReorderFewSamplesKeepsFixedOrder(t *testing.T) {
 		s.Add(RecoveryOutcome{Reason: "repeated-error", Action: "replan", Result: "success"})
 	}
 	fixed := []string{"critic", "replan", "switch_model"}
-	if got := s.Reorder("repeated-error", fixed); !equalStrings(got, fixed) {
+	if got, why := s.Reorder("repeated-error", fixed); !equalStrings(got, fixed) || why != "" {
 		t.Fatalf("want fixed %v got %v", fixed, got)
 	}
 }
@@ -34,9 +34,9 @@ func TestReorderEnoughSamplesMovesWinnerFirst(t *testing.T) {
 		s.Add(RecoveryOutcome{Reason: "repeated-error", Action: "critic", Result: "failure"})
 	}
 	fixed := []string{"critic", "replan", "switch_model"}
-	got := s.Reorder("repeated-error", fixed)
-	if got[0] != "replan" || got[1] != "critic" {
-		t.Fatalf("want replan first, got %v", got)
+	got, why := s.Reorder("repeated-error", fixed)
+	if got[0] != "replan" || got[1] != "critic" || why == "" {
+		t.Fatalf("want replan first with why, got %v why=%q", got, why)
 	}
 }
 
@@ -46,7 +46,7 @@ func TestReorderOtherReasonUntouched(t *testing.T) {
 		s.Add(RecoveryOutcome{Reason: "token-burn", Action: "replan", Result: "success"})
 	}
 	fixed := []string{"critic", "replan", "switch_model"}
-	if got := s.Reorder("repeated-error", fixed); !equalStrings(got, fixed) {
+	if got, why := s.Reorder("repeated-error", fixed); !equalStrings(got, fixed) || why != "" {
 		t.Fatalf("other reason must not reorder: %v", got)
 	}
 }

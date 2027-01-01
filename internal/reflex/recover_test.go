@@ -99,10 +99,10 @@ func TestLadderNextForStampsAttempts(t *testing.T) {
 		LadderConfig{MaxEach: 1, MaxTotal: 1},
 	)
 	a := Assessment{State: Looping, Reasons: []string{"repeated-action"}}
-	if got, ok := l.NextFor(a, nil); !ok || got != "replan" {
+	if got, ok, _ := l.NextFor(a, nil); !ok || got != "replan" {
 		t.Fatalf("got %q %v", got, ok)
 	}
-	if _, ok := l.NextFor(a, nil); ok {
+	if _, ok, _ := l.NextFor(a, nil); ok {
 		t.Fatal("MaxTotal must apply to preferred picks too")
 	}
 }

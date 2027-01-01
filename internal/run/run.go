@@ -722,7 +722,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 				m.debug("reflex.deferred", "step", step, "cooldown_ms", d.Milliseconds())
 				break
 			}
-			action, ok := ladder.NextFor(assess, m.recoveryStats(ctx, emit))
+			action, ok, why := ladder.NextFor(assess, m.recoveryStats(ctx, emit))
 			if !ok {
 				return m.fail(ctx, fmt.Errorf("recovery exhausted"))
 			}
@@ -730,7 +730,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 				return m.rec, err
 			}
 			s.native = native
-			if err := m.offerRecovery(ctx, action, assess, emit); err != nil {
+			if err := m.offerRecovery(ctx, action, assess, why, emit); err != nil {
 				return m.rec, err
 			}
 			if m.sess.pending != nil {

@@ -624,11 +624,11 @@ func printRecoveryStats(w io.Writer, evs []event.Event) {
 	if len(stats.ByReasonAction) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "recovery outcomes:\\n")
+	fmt.Fprintf(w, "recovery outcomes:%s", "\n")
 	for _, reason := range sortedKeys(stats.ByReasonAction) {
 		for _, action := range sortedKeys(stats.ByReasonAction[reason]) {
 			c := stats.ByReasonAction[reason][action]
-			fmt.Fprintf(w, "  %s %s: %.0f%% success (%d/%d)\\n", reason, action, c.Rate()*100, c.Success, c.Total)
+			fmt.Fprintf(w, "  %s %s: %.0f%% success (%d/%d)%s", reason, action, c.Rate()*100, c.Success, c.Total, "\n")
 		}
 	}
 }

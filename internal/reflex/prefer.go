@@ -58,26 +58,26 @@ func hasReason(a Assessment, want string) bool {
 	return false
 }
 
-// NextFor picks the next recovery action: preferred actions for the assessment
-// first (when still in the ladder and under MaxEach), then remaining ladder steps.
 // NextFor picks the next recovery action: preferred actions for the
 // assessment first (when still in the ladder and under MaxEach), then
 // remaining ladder steps. Stats, when non-nil, reorder the preferred list
-// by recorded success rate; below MinOutcomeSamples it is a no-op.
-func (l *Ladder) NextFor(a Assessment, stats *RecoveryStats) (string, bool) {
+// by recorded success rate; below MinOutcomeSamples it is a no-op. The
+// returned why is non-empty only when stats changed the order.
+func (l *Ladder) NextFor(a Assessment, stats *RecoveryStats) (string, bool, string) {
 	if l == nil {
-		return "", false
+		return "", false, ""
 	}
 	if l.MaxTotal > 0 && l.total >= l.MaxTotal {
-		return "", false
+		return "", false, ""
 	}
 	inLadder := map[string]bool{}
 	for _, s := range l.Steps {
 		inLadder[s] = true
 	}
 	pref := PreferRecovery(a)
+	why := ""
 	if stats != nil && len(a.Reasons) > 0 {
-		pref = stats.Reorder(a.Reasons[0], pref)
+		pref, why = stats.Reorder(a.Reasons[0], pref)
 	}
 	for _, step := range pref {
 		if !inLadder[step] {
@@ -85,8 +85,9 @@ func (l *Ladder) NextFor(a Assessment, stats *RecoveryStats) (string, bool) {
 		}
 		if l.Attempts[step] < l.cap(step) {
 			l.stamp(step)
-			return step, true
+			return step, true, why
 		}
 	}
-	return l.Next()
+	step, ok := l.Next()
+	return step, ok, why
 }
