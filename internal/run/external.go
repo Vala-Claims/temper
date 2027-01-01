@@ -378,6 +378,7 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 	var lastState reflex.ProgressState
 	var lastReasons string
 	lastActivity := time.Now()
+	budgetUnenforced := false
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 
@@ -629,10 +630,11 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 			return m.complete(ctx, true)
 		}
 		// No usage data arrives from a sidecar, so a cost budget cannot
-		// be enforced here; say so rather than pretend $0 is real.
-		if m.Cfg.Temper.Budget.MaxCostPerTask > 0 && s.phasePrompt+s.phaseCompl == 0 {
+		// be enforced here. Say so once per run, then continue: a
+		// tokenless sidecar turn is not itself a budget breach.
+		if m.Cfg.Temper.Budget.MaxCostPerTask > 0 && s.phasePrompt+s.phaseCompl == 0 && !budgetUnenforced {
+			budgetUnenforced = true
 			emit(event.BudgetUnenforced, "runtime", map[string]any{"limit": m.Cfg.Temper.Budget.MaxCostPerTask})
-			return m.fail(ctx, fmt.Errorf("budget cannot be enforced: no usage data from %s", h.ID()))
 		}
 		if s.opts.MaxSteps > 0 && s.step >= s.opts.MaxSteps {
 			return m.fail(ctx, fmt.Errorf("step limit %d reached", s.opts.MaxSteps))

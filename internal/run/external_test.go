@@ -2,7 +2,6 @@ package run
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -651,21 +650,7 @@ func TestExternalBudgetUnenforcedWithoutUsage(t *testing.T) {
 	mgr, cancel, done := startExternal(t, cfg, h, Options{Root: dir})
 	defer func() { cancel(); <-done }()
 	h.Queue(agent.Ingest{Type: event.ToolRequested, Data: map[string]any{"tool": "shell", "args": "echo one"}})
-	waitEvent(t, mgr, event.RunFailed, 5*time.Second)
-	found := false
-	for _, ev := range mgr.Hub.Get().Events {
-		if ev.Type == event.RunFailed {
-			var d struct {
-				Error string `json:"error"`
-			}
-			if json.Unmarshal(ev.Data, &d) == nil && strings.Contains(d.Error, "budget cannot be enforced") {
-				found = true
-			}
-		}
-	}
-	if !found {
-		t.Fatal("run.failed without budget-cannot-be-enforced reason")
-	}
+	waitEvent(t, mgr, event.BudgetUnenforced, 5*time.Second)
 }
 
 func TestExternalStagnationAfterRepeatedAssessments(t *testing.T) {
