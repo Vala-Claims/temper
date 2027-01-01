@@ -62,9 +62,11 @@ type Snapshot struct {
 	TokensJudge      int
 	BudgetUsed       float64
 	BudgetMax        float64
-	LastEvalSeq      uint64
-	LastLoopSeq      uint64
-	Done             bool
+	// CostEstimate is true when any ledger entry used the flat estimate.
+	CostEstimate bool
+	LastEvalSeq  uint64
+	LastLoopSeq  uint64
+	Done         bool
 	// Verified is true only when the finishing step passed a configured evaluator.
 	Verified        bool
 	Err             string
@@ -846,8 +848,22 @@ func (m *Manager) Hydrate(r store.Run, evs []event.Event) {
 		BudgetMax: m.Cfg.Temper.Budget.MaxCostPerTask,
 		JudgeOn:   m.Cfg.Reflex.Judge.EffectiveEnabled(),
 	}
+	ledger := &arbiter.Ledger{}
+	var called struct {
+		Provider string `json:"provider"`
+		Model    string `json:"model"`
+	}
 	for _, ev := range evs {
 		switch ev.Type {
+		case event.ModelCalled:
+			_ = json.Unmarshal(ev.Data, &called)
+		case event.ModelCompleted:
+			var d struct {
+				Tokens provider.Usage `json:"tokens"`
+			}
+			if json.Unmarshal(ev.Data, &d) == nil && d.Tokens.PromptTokens+d.Tokens.CompletionTokens > 0 {
+				ledger.Observe(called.Provider, called.Model, d.Tokens.PromptTokens, d.Tokens.CompletionTokens, 0, nil)
+			}
 		case event.RunCompleted:
 			var d struct {
 				Verified bool `json:"verified"`
@@ -870,14 +886,6 @@ func (m *Manager) Hydrate(r store.Run, evs []event.Event) {
 			}
 			_ = json.Unmarshal(ev.Data, &d)
 			s.RecoveryRung = d.Action
-		case event.ModelCompleted:
-			var d struct {
-				Tokens provider.Usage `json:"tokens"`
-			}
-			_ = json.Unmarshal(ev.Data, &d)
-			s.TokensPrompt += d.Tokens.PromptTokens
-			s.TokensCompletion += d.Tokens.CompletionTokens
-			s.TokensWorker = s.TokensPrompt + s.TokensCompletion
 		case event.PromptQueued:
 			s.PendingPrompts++
 		case event.PromptDelivered:
@@ -892,9 +900,8 @@ func (m *Manager) Hydrate(r store.Run, evs []event.Event) {
 			s.Draft = d.Text
 		}
 	}
-	if m.sess != nil && m.sess.ledger != nil {
-		s.BudgetUsed = m.ledgerCost(m.sess.ledger, s.TokensJudge)
-	}
+	s.BudgetUsed = m.ledgerCost(ledger, s.TokensJudge)
+	s.CostEstimate = ledgerEstimate(ledger)
 	m.Hub.set(func(cur *Snapshot) { *cur = s })
 }
 
@@ -1193,4 +1200,13 @@ func shortHash(hash string) string {
 
 func newID() string {
 	return fmt.Sprintf("%d", time.Now().UnixNano())
+}
+
+func ledgerEstimate(l *arbiter.Ledger) bool {
+	for _, ns := range l.Summary() {
+		if ns.Estimate {
+			return true
+		}
+	}
+	return false
 }

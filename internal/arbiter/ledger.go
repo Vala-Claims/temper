@@ -120,6 +120,7 @@ func (l *Ledger) Summary() []NamedStats {
 			out = append(out, NamedStats{
 				Provider: prov,
 				Model:    model,
+
 				Stats:    *s,
 				Cost:     CostUSD(s.PromptTokens, s.CompletionTokens, PriceFor(prov, model)),
 				Estimate: PriceFor(prov, model).Estimate,
