@@ -107,6 +107,18 @@ progress =
 
 The score should be pluggable per task/repository rather than pretending one universal metric is perfect.
 
+## Judge accuracy (VAL-6097)
+The judge only runs when heuristics return `Uncertain`. Its failures are
+`judge.failed` events with kind `timeout`, `provider` or `unusable`
+(unparseable reply or unknown state); `temper inspect` groups them. Accuracy
+is measured by the opt-in labelled evaluation
+`go test -tags judge ./internal/reflex/ -run TestJudgeAccuracy -v` with
+`TEMPER_JUDGE_EVAL=1`, which reports accuracy per state, unusable-reply rate
+and latency against the heuristic-Uncertain baseline. No measurement has been
+taken yet in this repo: the default model
+(`oamazonasgabriel/lfm2.5-2.6b:q4_k_m-8gbGPU`) is kept until that run
+justifies a change.
+
 ## Recovery outcomes (VAL-6096)
 Each applied recovery records a `recovery.outcome` event with reason, action,
 agent, model and result. An outcome is **success** when the first

@@ -1017,6 +1017,9 @@ func (m *Manager) applyJudge(ctx context.Context, assess reflex.Assessment, work
 	}
 	if jr.Err != nil {
 		m.debug("judge.error", "err", jr.Err.Error())
+		m.emit(ctx, event.JudgeFailed, "reflex", map[string]any{
+			"kind": reflex.JudgeFailureKind(jr), "model": j.Model, "err": jr.Err.Error(),
+		})
 	}
 	return assess, false, n
 }
