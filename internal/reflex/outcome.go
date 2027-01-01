@@ -46,6 +46,9 @@ func (c *OutcomeCell) Rate() float64 {
 }
 
 func (s *RecoveryStats) Add(o RecoveryOutcome) {
+	if o.Result == "early" {
+		return
+	}
 	if s.ByReasonAction == nil {
 		s.ByReasonAction = map[string]map[string]*OutcomeCell{}
 	}
@@ -58,9 +61,6 @@ func (s *RecoveryStats) Add(o RecoveryOutcome) {
 	if !ok {
 		cell = &OutcomeCell{}
 		byAction[o.Action] = cell
-	}
-	if o.Result == "early" {
-		return
 	}
 	cell.Total++
 	if o.Result == "success" {

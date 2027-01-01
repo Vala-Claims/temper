@@ -20,10 +20,11 @@ func TestPrintRecoveryStatsGroupsByReasonAction(t *testing.T) {
 	var buf bytes.Buffer
 	printRecoveryStats(&buf, evs)
 	got := buf.String()
-	for _, want := range []string{"repeated-error critic: 50% success (1/2)", "repeated-error replan: 0% success (0/1)"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("missing %q in:\n%s", want, got)
-		}
+	if !strings.Contains(got, "repeated-error critic: 50% success (1/2)") {
+		t.Fatalf("missing critic line in:\n%s", got)
+	}
+	if strings.Contains(got, "replan") {
+		t.Fatalf("early-only replan must not print a cell:\n%s", got)
 	}
 }
 
