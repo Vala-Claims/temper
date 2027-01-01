@@ -440,6 +440,7 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 			emit(ing.Type, h.ID(), ing.Data)
 		}
 		if approvalPending {
+			lastActivity = time.Now()
 			m.Hub.set(func(snap *Snapshot) {
 				snap.PendingRecovery = "approval"
 				snap.PendingReasons = []string{"approval"}
@@ -500,6 +501,9 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 				if err := m.applyPending(ctx, emit); err != nil {
 					return m.rec, err
 				}
+			}
+			if m.rec.State == StateWaitingHuman || m.Hub.Get().PendingRecovery == "approval" {
+				lastActivity = time.Now()
 			}
 			if bound && m.silenceTimeout() > 0 && time.Since(lastActivity) > m.silenceTimeout() {
 				emit(event.StagnationDetected, "reflex", reflex.Assessment{

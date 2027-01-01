@@ -598,8 +598,7 @@ func TestExternalApprovalWaitIsNotSilence(t *testing.T) {
 	mgr, cancel, done := startExternal(t, cfg, h, Options{Root: dir})
 	defer func() { cancel(); <-done }()
 	h.Queue(agent.Ingest{Type: event.UserMessage, Data: map[string]any{"text": "approve this", "kind": "approval"}})
-	waitEvent(t, mgr, event.AgentStarted, 3*time.Second)
-	time.Sleep(600 * time.Millisecond)
+	time.Sleep(2500 * time.Millisecond)
 	for _, ev := range mgr.Hub.Get().Events {
 		if ev.Type == event.StagnationDetected {
 			t.Fatalf("approval wait counted as silence")
@@ -674,7 +673,6 @@ func TestExternalStagnationAfterRepeatedAssessments(t *testing.T) {
 	initGit(t, dir)
 	cfg := config.Defaults()
 	cfg.Workspace.Root = dir
-	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Temper.Budget.MaxCostPerTask = 0
 	cfg.Reflex.Mode = config.ReflexOff
 	cfg.Reflex.Judge.Model = ""
