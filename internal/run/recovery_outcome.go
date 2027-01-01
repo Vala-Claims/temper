@@ -19,22 +19,32 @@ type pendingOutcome struct {
 	seen   int // assessments observed since application
 }
 
-func (m *Manager) recoveryStats(ctx context.Context, emit func(string, string, any)) *reflex.RecoveryStats {
-	// Stats are recomputed from journaled recovery.outcome events on each
-	// pick: no in-memory cache to drift from the event store.
-	evs, err := m.Store.ListEvents(ctx, m.rec.ID)
+func (m *Manager) recoveryStats(ctx context.Context) *reflex.RecoveryStats {
+	// Stats are recomputed from journaled recovery.outcome events across
+	// recent runs on each pick: no in-memory cache to drift from the
+	// event store. One run almost never holds MinOutcomeSamples.
+	runs, err := m.Store.ListRecent(ctx, 20)
 	if err != nil {
 		return nil
 	}
 	stats := &reflex.RecoveryStats{}
-	for _, ev := range evs {
-		if ev.Type != event.RecoveryOutcome {
+	for _, r := range runs {
+		evs, err := m.Store.ListEvents(ctx, r.ID)
+		if err != nil {
 			continue
 		}
-		var o reflex.RecoveryOutcome
-		if json.Unmarshal(ev.Data, &o) == nil {
-			stats.Add(o)
+		for _, ev := range evs {
+			if ev.Type != event.RecoveryOutcome {
+				continue
+			}
+			var o reflex.RecoveryOutcome
+			if json.Unmarshal(ev.Data, &o) == nil && o.Result != "" && o.Reason != "" && o.Action != "" {
+				stats.Add(o)
+			}
 		}
+	}
+	if len(stats.ByReasonAction) == 0 {
+		return nil
 	}
 	return stats
 }

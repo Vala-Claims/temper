@@ -722,7 +722,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 				m.debug("reflex.deferred", "step", step, "cooldown_ms", d.Milliseconds())
 				break
 			}
-			action, ok, why := ladder.NextFor(assess, m.recoveryStats(ctx, emit))
+			action, ok, why := ladder.NextFor(assess, m.recoveryStats(ctx))
 			if !ok {
 				return m.fail(ctx, fmt.Errorf("recovery exhausted"))
 			}

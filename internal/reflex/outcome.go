@@ -59,6 +59,9 @@ func (s *RecoveryStats) Add(o RecoveryOutcome) {
 		cell = &OutcomeCell{}
 		byAction[o.Action] = cell
 	}
+	if o.Result == "early" {
+		return
+	}
 	cell.Total++
 	if o.Result == "success" {
 		cell.Success++
@@ -94,16 +97,17 @@ func (s *RecoveryStats) Reorder(reason string, fixed []string) ([]string, string
 		return fixed, ""
 	}
 	sort.SliceStable(scored, func(i, j int) bool { return scored[i].rate > scored[j].rate })
-	seen := map[string]bool{}
-	out := make([]string, 0, len(fixed))
+	// Fill only the slots sampled actions already occupy (in their
+	// original index order), so unsampled actions keep fixed positions.
+	out := make([]string, len(fixed))
+	copy(out, fixed)
+	slots := make([]int, 0, len(scored))
 	for _, c := range scored {
-		out = append(out, c.action)
-		seen[c.action] = true
+		slots = append(slots, c.idx)
 	}
-	for _, a := range fixed {
-		if !seen[a] {
-			out = append(out, a)
-		}
+	sort.Ints(slots)
+	for rank, c := range scored {
+		out[slots[rank]] = c.action
 	}
 	if equalOrder(out, fixed) {
 		return out, ""

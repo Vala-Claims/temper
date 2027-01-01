@@ -62,3 +62,35 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
+
+func TestReorderKeepsUnsampledInFixedSlots(t *testing.T) {
+	s := &RecoveryStats{}
+	for i := 0; i < MinOutcomeSamples; i++ {
+		s.Add(RecoveryOutcome{Reason: "repeated-error", Action: "replan", Result: "success"})
+		s.Add(RecoveryOutcome{Reason: "repeated-error", Action: "critic", Result: "failure"})
+	}
+	fixed := []string{"critic", "replan", "switch_model"}
+	got, why := s.Reorder("repeated-error", fixed)
+	if got[2] != "switch_model" || got[0] != "replan" || got[1] != "critic" || why == "" {
+		t.Fatalf("unsampled must stay put, got %v why=%q", got, why)
+	}
+}
+
+func TestReorderZeroPercentDoesNotLeapfrogUnsampled(t *testing.T) {
+	s := &RecoveryStats{}
+	for i := 0; i < MinOutcomeSamples; i++ {
+		s.Add(RecoveryOutcome{Reason: "repeated-error", Action: "switch_model", Result: "failure"})
+	}
+	fixed := []string{"critic", "replan", "switch_model"}
+	if got, why := s.Reorder("repeated-error", fixed); !equalStrings(got, fixed) || why != "" {
+		t.Fatalf("single sampled action cannot move: %v why=%q", got, why)
+	}
+}
+
+func TestEarlyDoesNotCountAsFailure(t *testing.T) {
+	s := &RecoveryStats{}
+	s.Add(RecoveryOutcome{Reason: "r", Action: "critic", Result: "early"})
+	if c := s.ByReasonAction["r"]["critic"]; c != nil && c.Total != 0 {
+		t.Fatalf("early counted in Total: %+v", c)
+	}
+}

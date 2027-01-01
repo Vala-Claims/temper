@@ -602,7 +602,7 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 					})
 					break
 				}
-				action, ok, why := s.ladder.NextFor(assess, m.recoveryStats(ctx, emit))
+				action, ok, why := s.ladder.NextFor(assess, m.recoveryStats(ctx))
 				if !ok {
 					return m.fail(ctx, fmt.Errorf("recovery exhausted"))
 				}
