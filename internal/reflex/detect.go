@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -503,9 +504,38 @@ func stripWorkingDir(cmd string) string {
 	return cmd
 }
 
+// FingerprintError hashes an error or evaluator output for repeat detection.
+// Unlike Fingerprint (repository state, byte-exact) it strips volatile
+// details — line/column numbers, durations, temp paths, PIDs, hex addresses
+// — so the same failure reported differently still matches.
 func FingerprintError(s string) string {
-	return Fingerprint(s)
+	return Fingerprint(normalizeError(s))
 }
+
+// normalizeError reduces error/evaluator text to its stable identity:
+// the failing test/function and message, without where/when/how-long.
+func normalizeError(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	var b strings.Builder
+	for _, line := range strings.Split(s, "\n") {
+		line = volatilePathRe.ReplaceAllString(line, "<path>")
+		line = volatileNumberRe.ReplaceAllString(line, "<n> ")
+		line = volatileDurationRe.ReplaceAllString(line, "<dur>")
+		line = volatileHexRe.ReplaceAllString(line, "<hex>")
+		line = volatilePIDRe.ReplaceAllString(line, "<pid>")
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+var (
+	volatilePathRe     = regexp.MustCompile(`(?i)(?:/tmp/\S+|/var/folders/\S+|/var/tmp/\S+|/home/\S+|/users/\S+|[a-z]:\\users\\\S+)`)
+	volatileNumberRe   = regexp.MustCompile(`:\d+(?::\d+)*`)
+	volatileDurationRe = regexp.MustCompile(`\b\d+(?:\.\d+)?\s*(?:ns|µs|us|ms|s|m|h)\b`)
+	volatileHexRe      = regexp.MustCompile(`\b0x[0-9a-f]+\b`)
+	volatilePIDRe      = regexp.MustCompile(`(?i)\b(?:pid|process|thread)\s*[:=]?\s*\d+\b`)
+)
 
 // Fingerprint compacts text and returns a short stable hash for
 // change detection across assessments.

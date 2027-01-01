@@ -624,7 +624,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 			for _, ev := range evals {
 				fmt.Fprintf(&b, "%s|%t|%s;", ev.Kind, ev.Passed, ev.Output)
 			}
-			evalFP = reflex.Fingerprint(b.String())
+			evalFP = reflex.FingerprintError(b.String())
 		}
 		var writes []reflex.FileWrite
 		for _, out := range res.ToolOut {

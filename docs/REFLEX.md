@@ -52,6 +52,19 @@ A sequence such as `edit → test → revert` repeats.
 ### Error loop
 Same normalized compiler/test/runtime error recurs despite attempted fixes.
 
+### Calibration (VAL-6095)
+Error/evaluator fingerprints go through `FingerprintError` (`normalizeError` in
+`internal/reflex/detect.go`): line/column numbers, durations, temp paths, PIDs
+and hex addresses are stripped before hashing, so the same failure reported
+differently still matches. Repository-state hashing stays byte-exact
+(`Fingerprint`). Detector defaults were kept unchanged; the only change is the
+normaliser. Calibration evidence: labelled replay fixtures in
+`internal/reflex/replay_test.go` (`TestReplayFixtures`, 4 fixtures: repeated
+error with drifting line numbers fires `repeated-error`; changed message does
+not; verbatim eval failure fires `test-stagnation`; distinct errors/actions do
+not fire). They are synthetic stand-ins for stored run events — re-measure
+against a real event corpus before changing thresholds.
+
 ### Repository stagnation
 No meaningful git-tree or evaluator delta after N costly actions. Wired: identical repo-state hash across `repo_stagnation.actions` assessments (default 4) reports `repo-stagnation`.
 
