@@ -576,6 +576,7 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 			snap.JudgeOn = m.Cfg.Reflex.Judge.EffectiveEnabled()
 		})
 
+		m.scorePendingOutcome(ctx, assess.State, false)
 		switch assess.State {
 		case reflex.Progressing:
 			s.ladder.NoteProgress()
@@ -601,11 +602,11 @@ func (m *Manager) driveExternal(ctx context.Context) (store.Run, error) {
 					})
 					break
 				}
-				action, ok := s.ladder.NextFor(assess)
+				action, ok, why := s.ladder.NextFor(assess, m.recoveryStats(ctx))
 				if !ok {
 					return m.fail(ctx, fmt.Errorf("recovery exhausted"))
 				}
-				if err := m.offerRecovery(ctx, action, assess, emit); err != nil {
+				if err := m.offerRecovery(ctx, action, assess, why, emit); err != nil {
 					return m.rec, err
 				}
 			}
@@ -807,17 +808,23 @@ func recoverySummary(s *session, cfg config.Config) string {
 	return reflex.SummarizeAttempts(actions, errors, s.ladder.AttemptLedger(), s.ladder.Order(), failRun).Render()
 }
 
-func (m *Manager) offerRecovery(ctx context.Context, action string, assess reflex.Assessment, emit func(string, string, any)) error {
+func (m *Manager) offerRecovery(ctx context.Context, action string, assess reflex.Assessment, why string, emit func(string, string, any)) error {
 	if err := m.transition(ctx, StateRecovering); err != nil {
 		return err
 	}
 	pending := m.mode() == config.ReflexHuman || action == "human"
 	summary := recoverySummary(m.sess, m.Cfg)
 	payload := map[string]any{"action": action, "pending": pending}
+	if why != "" {
+		payload["why"] = why
+	}
 	if summary != "" {
 		payload["summary"] = summary
 	}
 	emit(event.RecoveryStarted, "reflex", payload)
+	if len(assess.Reasons) > 0 {
+		m.beginOutcome(action, assess.Reasons[0])
+	}
 	m.debug("recovery", "action", action, "pending", pending, "state", assess.State)
 	m.sess.pending = &pendingRec{Action: action, Assess: assess, Summary: summary}
 	m.Hub.set(func(s *Snapshot) {

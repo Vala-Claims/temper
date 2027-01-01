@@ -160,9 +160,11 @@ type session struct {
 	phasePrompt int
 	phaseCompl  int
 	pending     *pendingRec
-	approve     chan struct{}
-	mode        string
-	thinkChars  int
+	// pendingOutcome is the recovery awaiting its OutcomeWindow verdict.
+	pendingOutcome *pendingOutcome
+	approve        chan struct{}
+	mode           string
+	thinkChars     int
 	// lastCheckpoint is the newest workspace checkpoint hash, the target
 	// for rollback/fork recovery. Empty when nothing is checkpointed yet.
 	lastCheckpoint string
@@ -680,6 +682,9 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 			s.TokensJudge = judgeTok
 		})
 
+		// Score any pending recovery before branching so every
+		// assessment (including Looping/Stalled) ticks its window.
+		m.scorePendingOutcome(ctx, assess.State, false)
 		switch assess.State {
 		case reflex.Complete:
 			return m.complete(ctx, evaluator.AllPassed(evals))
@@ -717,7 +722,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 				m.debug("reflex.deferred", "step", step, "cooldown_ms", d.Milliseconds())
 				break
 			}
-			action, ok := ladder.NextFor(assess)
+			action, ok, why := ladder.NextFor(assess, m.recoveryStats(ctx))
 			if !ok {
 				return m.fail(ctx, fmt.Errorf("recovery exhausted"))
 			}
@@ -725,7 +730,7 @@ func (m *Manager) drive(ctx context.Context) (store.Run, error) {
 				return m.rec, err
 			}
 			s.native = native
-			if err := m.offerRecovery(ctx, action, assess, emit); err != nil {
+			if err := m.offerRecovery(ctx, action, assess, why, emit); err != nil {
 				return m.rec, err
 			}
 			if m.sess.pending != nil {
@@ -939,6 +944,7 @@ func (m *Manager) ensureState(ctx context.Context, state string) error {
 }
 
 func (m *Manager) complete(ctx context.Context, verified bool) (store.Run, error) {
+	m.scorePendingOutcome(ctx, reflex.Complete, true)
 	m.rec.Verified = verified
 	m.emit(ctx, event.RunCompleted, "runtime", map[string]any{"state": StateCompleted, "verified": verified})
 	_ = m.transition(ctx, StateCompleted)
@@ -952,6 +958,7 @@ func (m *Manager) complete(ctx context.Context, verified bool) (store.Run, error
 }
 
 func (m *Manager) fail(ctx context.Context, err error) (store.Run, error) {
+	m.scorePendingOutcome(ctx, reflex.Uncertain, true)
 	m.emit(ctx, event.RunFailed, "runtime", map[string]any{"error": err.Error()})
 	_ = m.transition(ctx, StateFailed)
 	m.Hub.set(func(s *Snapshot) {
@@ -963,6 +970,7 @@ func (m *Manager) fail(ctx context.Context, err error) (store.Run, error) {
 }
 
 func (m *Manager) cancel(ctx context.Context) (store.Run, error) {
+	m.scorePendingOutcome(ctx, reflex.Uncertain, true)
 	m.emit(ctx, event.RunCancelled, "runtime", map[string]any{})
 	_ = m.transition(ctx, StateCancelled)
 	m.Hub.set(func(s *Snapshot) { s.Done = true; s.Err = "cancelled" })

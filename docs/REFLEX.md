@@ -107,6 +107,17 @@ progress =
 
 The score should be pluggable per task/repository rather than pretending one universal metric is perfect.
 
+## Recovery outcomes (VAL-6096)
+Each applied recovery records a `recovery.outcome` event with reason, action,
+agent, model and result. An outcome is **success** when the first
+Progressing/Complete assessment lands within 3 assessments of the action,
+**failure** when the window expires, and **early** when the run ends before
+the window closes. `temper inspect` reports success rate and sample count by
+reason and action. `Ladder.NextFor` reorders the fixed preference list by
+recorded success rate only once a reason/action has 5+ outcomes; below that
+the fixed order is unchanged. When history reorders, the run's
+`RecoveryStarted` event and the `recovery.outcome` journal are the record.
+
 ## Recovery ladder
 
 Default order:

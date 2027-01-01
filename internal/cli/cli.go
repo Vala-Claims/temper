@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/Vala-Claims/temper/internal/debuglog"
 	"github.com/Vala-Claims/temper/internal/event"
 	"github.com/Vala-Claims/temper/internal/provider"
+	"github.com/Vala-Claims/temper/internal/reflex"
 	"github.com/Vala-Claims/temper/internal/run"
 	"github.com/Vala-Claims/temper/internal/tui"
 	"github.com/Vala-Claims/temper/internal/vcto"
@@ -188,6 +190,7 @@ func inspectCmd(plain *bool, cfgPath *string) *cobra.Command {
 				if r.State == run.StateCompleted {
 					fmt.Fprintf(os.Stdout, "%s state=%s verified=%v\n", r.ID, r.State, mgr.Hub.Get().Verified)
 				}
+				printRecoveryStats(os.Stdout, evs)
 				printEvents(os.Stdout, evs)
 				return nil
 			}
@@ -605,4 +608,36 @@ func isTTY() bool {
 		return false
 	}
 	return st.Mode()&os.ModeCharDevice != 0
+}
+
+func printRecoveryStats(w io.Writer, evs []event.Event) {
+	stats := &reflex.RecoveryStats{}
+	for _, ev := range evs {
+		if ev.Type != event.RecoveryOutcome {
+			continue
+		}
+		var o reflex.RecoveryOutcome
+		if json.Unmarshal(ev.Data, &o) == nil {
+			stats.Add(o)
+		}
+	}
+	if len(stats.ByReasonAction) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "recovery outcomes:%s", "\n")
+	for _, reason := range sortedKeys(stats.ByReasonAction) {
+		for _, action := range sortedKeys(stats.ByReasonAction[reason]) {
+			c := stats.ByReasonAction[reason][action]
+			fmt.Fprintf(w, "  %s %s: %.0f%% success (%d/%d)%s", reason, action, c.Rate()*100, c.Success, c.Total, "\n")
+		}
+	}
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

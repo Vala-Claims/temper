@@ -33,16 +33,16 @@ func TestPreferRecoveryDefaultEmpty(t *testing.T) {
 func TestLadderNextForPrefersThenFallsThrough(t *testing.T) {
 	l := NewLadder([]string{"replan", "critic", "switch_model", "human"})
 	a := Assessment{State: Looping, Family: "discover:slack", Reasons: []string{"repeated-action"}}
-	step, ok := l.NextFor(a)
+	step, ok, _ := l.NextFor(a, nil)
 	if !ok || step != "human" {
 		t.Fatalf("first %s %v", step, ok)
 	}
 	// human exhausted; preferred critic next
-	step, ok = l.NextFor(a)
+	step, ok, _ = l.NextFor(a, nil)
 	if !ok || step != "critic" {
 		t.Fatalf("second %s %v", step, ok)
 	}
-	step, ok = l.NextFor(a)
+	step, ok, _ = l.NextFor(a, nil)
 	if !ok || step != "replan" {
 		t.Fatalf("third %s %v", step, ok)
 	}
@@ -51,7 +51,7 @@ func TestLadderNextForPrefersThenFallsThrough(t *testing.T) {
 func TestLadderNextForRuminationUsesSwitchModel(t *testing.T) {
 	l := NewLadder([]string{"replan", "critic", "switch_model", "human"})
 	a := Assessment{State: Stalled, Reasons: []string{"rumination"}}
-	step, ok := l.NextFor(a)
+	step, ok, _ := l.NextFor(a, nil)
 	if !ok || step != "switch_model" {
 		t.Fatalf("%s %v", step, ok)
 	}
