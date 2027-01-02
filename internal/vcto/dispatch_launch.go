@@ -48,11 +48,31 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 	if input.Request.Role == "acceptance" && strings.TrimSpace(input.Request.Builder) == "" {
 		return LaunchResult{}, fmt.Errorf("acceptance launches require the builder identity so the acceptance runner is independent of the build worker")
 	}
-	root, base, err := dispatchCheckout(ctx, root, input.Request.Repo)
+	var selected *WorkerStatus
+	for i := range input.Workers {
+		if input.Workers[i].ID == worker {
+			selected = &input.Workers[i]
+			break
+		}
+	}
+	if selected == nil {
+		return LaunchResult{}, fmt.Errorf("unknown worker %q", worker)
+	}
+	sw := SSHWorkerFor(*selected)
+	var base string
+	var err error
+	if sw.Remote() {
+		if health, reason := probeRemoteHealth(ctx, *selected, remoteBinaryOr(selected.Agent)); health != "ready" {
+			return LaunchResult{}, fmt.Errorf("%s: %s", health, reason)
+		}
+		root, base, err = dispatchCheckoutRemote(ctx, sw, input.Request.Repo)
+	} else {
+		root, base, err = dispatchCheckout(ctx, root, input.Request.Repo)
+	}
 	if err != nil {
 		return LaunchResult{}, err
 	}
-	if pr != nil {
+	if pr != nil && !sw.Remote() {
 		pinnedHead := pr.job.Head
 		if !gitHubHead.MatchString(pinnedHead) {
 			return LaunchResult{}, fmt.Errorf("invalid pinned head")
@@ -83,10 +103,12 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 	if reason, blocked := PauseBlocksDispatch(pauses, input.Request.Repo, worker, time.Now()); blocked {
 		return LaunchResult{}, fmt.Errorf("launch refused: %s", reason)
 	}
-	if sessions, probeErr := ProbeExternalSessions(ctx, root); probeErr != nil {
-		return LaunchResult{}, fmt.Errorf("probe external sessions: %w", probeErr)
-	} else {
-		input.Workers = ApplyOccupancy(input.Workers, input.Request.Repo, root, sessions)
+	if !sw.Remote() {
+		if sessions, probeErr := ProbeExternalSessions(ctx, root); probeErr != nil {
+			return LaunchResult{}, fmt.Errorf("probe external sessions: %w", probeErr)
+		} else {
+			input.Workers = ApplyOccupancy(input.Workers, input.Request.Repo, root, sessions)
+		}
 	}
 	pool, err := launchPool(input, quota, worker, time.Now())
 	if err != nil {
@@ -94,6 +116,40 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 	}
 	if err := checkSparkModel(pool[0], model); err != nil {
 		return LaunchResult{}, err
+	}
+	if sw.Remote() {
+		if pr != nil {
+			return LaunchResult{}, fmt.Errorf("PR jobs do not run on remote workers yet: %s", sw.HostTag())
+		}
+		if pool[0].Agent == "native" {
+			return LaunchResult{}, fmt.Errorf("remote workers require a foreground build adapter, not native")
+		}
+		return launchReserved(ctx, ledger, cfg, input.Request, pool, job, worker, time.Now(), func(ctx context.Context) (store.Run, error) {
+			ws, err := prepareRemoteWorktree(ctx, sw, job, base)
+			if err != nil {
+				return store.Run{}, err
+			}
+			mgr, err := run.Open(cfg, sw.RemoteDir)
+			if err != nil {
+				return store.Run{}, err
+			}
+			defer mgr.Close()
+			r := store.Run{ID: job, Goal: goal, State: run.StateExecuting, Agent: pool[0].Agent, Provider: pool[0].Provider, Model: model, Workspace: ws, CreatedAt: time.Now().UTC()}
+			if err := mgr.Store.CreateRun(ctx, r); err != nil {
+				return store.Run{}, err
+			}
+			remote := SSHWorker{Host: sw.Host, User: sw.User, RemoteDir: ws, IdentityFile: sw.IdentityFile, KnownHostsFile: sw.KnownHostsFile, Runner: sw.Runner}
+			if err := remote.Run(ctx, remoteBuildCommand(remote, model, goal, pool[0].Agent)); err != nil {
+				return r, err
+			}
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			r.State = run.StateCompleted
+			if err := mgr.Store.UpdateRun(check, r); err != nil {
+				return store.Run{ID: job}, err
+			}
+			return mgr.Store.GetRun(check, job)
+		})
 	}
 	if pr != nil {
 		if decision, err := SelectWorkerGated(cfg, input.Request, pool, time.Now(), pauses); err != nil || decision.Selected == nil {
@@ -309,4 +365,38 @@ func dispatchCheckout(ctx context.Context, root, repo string) (string, string, e
 		return "", "", fmt.Errorf("checkout has no valid HEAD commit")
 	}
 	return root, base, nil
+}
+
+// dispatchCheckoutRemote verifies a remote checkout with the same
+// checks as dispatchCheckout, through SSHWorker.Git. It returns the
+// remote root and base commit; local dispatchCheckout is untouched.
+func dispatchCheckoutRemote(ctx context.Context, w SSHWorker, repo string) (string, string, error) {
+	if !w.Remote() {
+		return "", "", fmt.Errorf("remote checkout requires ssh_host")
+	}
+	if _, err := Enroll([]string{repo}, []string{"dispatch"}); err != nil {
+		return "", "", err
+	}
+	top, err := w.Git(ctx, "rev-parse", "--show-toplevel")
+	if err != nil || top != w.RemoteDir {
+		return "", "", fmt.Errorf("remote checkout must be the root of a Git repository")
+	}
+	remote, err := w.Git(ctx, "remote", "get-url", "origin")
+	if err != nil {
+		return "", "", fmt.Errorf("remote checkout must have a GitHub origin")
+	}
+	matched := false
+	for _, prefix := range []string{"git@github.com:", "ssh://git@github.com/", "https://github.com/"} {
+		if path, ok := strings.CutPrefix(remote, prefix); ok && strings.EqualFold(strings.TrimSuffix(path, ".git"), repo) {
+			matched = true
+		}
+	}
+	if !matched {
+		return "", "", fmt.Errorf("remote checkout origin does not match the enrolled GitHub repository")
+	}
+	base, err := w.Git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil || !gitHubHead.MatchString(base) {
+		return "", "", fmt.Errorf("remote checkout has no valid HEAD commit")
+	}
+	return w.RemoteDir, base, nil
 }

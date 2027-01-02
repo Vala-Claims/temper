@@ -103,6 +103,13 @@ func RefreshWorkerHealth(ctx context.Context, opts WorkerHealthOptions) (WorkerH
 }
 
 func probeWorkerHealth(ctx context.Context, w WorkerStatus, sparkURL string, client *http.Client) (string, string) {
+	if SSHWorkerFor(w).Remote() {
+		binary, ok := remoteBinary(w.Agent)
+		if !ok {
+			return "unsupported", "no health probe for agent " + w.Agent
+		}
+		return probeRemoteHealth(ctx, w, binary)
+	}
 	name := strings.ToLower(strings.TrimSpace(w.Agent))
 	var binary string
 	switch name {
@@ -231,4 +238,22 @@ func writeWorkerInventory(path string, workers []WorkerStatus) error {
 		return err
 	}
 	return os.Rename(name, path)
+}
+
+func remoteBinary(agentName string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(agentName)) {
+	case "codex":
+		return "codex", true
+	case "claude", "claude-code":
+		return "claude", true
+	case "cursor":
+		return "cursor-agent", true
+	case "omp":
+		return "omp", true
+	case "opencode":
+		return "opencode", true
+	case "muse":
+		return "muse", true
+	}
+	return "", false
 }

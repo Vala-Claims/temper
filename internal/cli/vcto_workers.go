@@ -20,7 +20,7 @@ func vctoWorkersCmd() *cobra.Command {
 		Short: "Inspect worker inventory and live occupancy",
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(vctoWorkersProbeCmd(), vctoWorkersHealthCmd())
+	cmd.AddCommand(vctoWorkersProbeCmd(), vctoWorkersHealthCmd(), vctoWorkersCheckCmd())
 	return cmd
 }
 
@@ -127,5 +127,40 @@ func vctoWorkersHealthCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&validFor, "valid-for", 30*time.Minute, "freshness window written to refreshed workers (max 24h)")
 	cmd.Flags().StringVar(&sparkURL, "spark-url", os.Getenv("TEMPER_SPARK_URL"), "optional Spark OpenAI endpoint for provider reachability checks")
 	cmd.Flags().DurationVar(&interval, "interval", 10*time.Minute, "delay between passes when --once is not set")
+	return cmd
+}
+
+func vctoWorkersCheckCmd() *cobra.Command {
+	var host, user, remoteDir, identityFile, knownHosts string
+	cmd := &cobra.Command{
+		Use:   "check",
+		Short: "Preflight a remote SSH worker: reachability and toolchain minimums",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			w := vcto.SSHWorker{Host: host, User: user, RemoteDir: remoteDir, IdentityFile: identityFile, KnownHostsFile: knownHosts}
+			if !w.Remote() {
+				return fmt.Errorf("--host is required")
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			defer cancel()
+			if _, err := w.Capture(ctx, "true"); err != nil {
+				return fmt.Errorf("ssh to %s: %w", w.Target(), err)
+			}
+			missing := vcto.CheckRemoteToolchain(ctx, w)
+			for _, m := range missing {
+				fmt.Fprintf(cmd.ErrOrStderr(), "missing on %s: %s\n", w.Target(), m)
+			}
+			if len(missing) > 0 {
+				return fmt.Errorf("%d toolchain item(s) missing on %s", len(missing), w.Target())
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s ready (host=%s)\n", w.Target(), w.Target())
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&host, "host", "", "remote ssh target (e.g. worker-1)")
+	cmd.Flags().StringVar(&user, "user", "", "ssh user (default: from --host)")
+	cmd.Flags().StringVar(&remoteDir, "workdir", "", "remote repo root")
+	cmd.Flags().StringVar(&identityFile, "identity", "", "ssh identity file path")
+	cmd.Flags().StringVar(&knownHosts, "known-hosts", "", "pinned known_hosts file")
 	return cmd
 }
