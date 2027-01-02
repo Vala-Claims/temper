@@ -3,12 +3,14 @@ package vcto
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Vala-Claims/temper/internal/config"
+	"github.com/Vala-Claims/temper/internal/run"
+	"github.com/Vala-Claims/temper/internal/store"
 )
 
 func TestSSHWorkerArgsBatchMode(t *testing.T) {
@@ -135,42 +137,107 @@ func TestSSHWorkerRunWrapsPATH(t *testing.T) {
 	}
 }
 
-// TestRemoteLaunchJournalsOnDispatcher runs the remote branch with a
-// recording Runner: checkout, worktree and execute argv all go over
-// SSH, but the run row lands in the dispatcher's store at root.
+// TestRemoteLaunchJournalsOnDispatcher drives the remote branch of
+// launchDispatch end to end with a mocked transport: probe, checkout
+// and worktree creation answer from RunnerCapture, the build runs
+// through Runner, and the completed run row must land in the
+// dispatcher's own store under the local root — never under the
+// remote RemoteDir.
 func TestRemoteLaunchJournalsOnDispatcher(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+	const (
+		head     = "0123456789abcdef0123456789abcdef01234567"
+		repo     = "demo/api"
+		remote   = "/home/jc/p/api"
+		goal     = "fix the thing"
+		remoteID = "remote-worker"
+	)
+	ctx := t.Context()
+	dispatcher := t.TempDir() // local root: no git needed, transport is mocked
+	ledger, err := OpenLedger(ctx, filepath.Join(t.TempDir(), "vcto.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	// dispatchCheckoutRemote is not exercised here (it needs git);
-	// stub by pointing the worker at a root that dispatchCheckout
-	// accepts only after a real repo exists, so use a git repo.
-	if err := exec.Command("git", "init", "-q", dir).Run(); err != nil {
-		t.Skip("git unavailable")
+	t.Cleanup(func() { ledger.Close() })
+
+	var captures, runs []string
+	capture := func(_ context.Context, argv []string) (string, error) {
+		captures = append(captures, strings.Join(argv, " "))
+		switch cmd := argv[len(argv)-1]; {
+		case strings.Contains(cmd, "rev-parse") && strings.Contains(cmd, "show-toplevel"):
+			return remote, nil
+		case strings.Contains(cmd, "get-url") && strings.Contains(cmd, "origin"):
+			return "https://github.com/" + repo + ".git", nil
+		case strings.Contains(cmd, "--verify"):
+			return head, nil
+		case strings.Contains(cmd, "test -d"):
+			return "", errNotDir // force the worktree-add path
+		case strings.Contains(cmd, "'worktree'") && strings.Contains(cmd, "'add'"):
+			return "", nil
+		case strings.Contains(cmd, "command -v"):
+			return "", nil // probe's binary + disk check
+		case strings.HasSuffix(cmd, "; true"):
+			return "", nil // probe's bare ssh round trip
+		default:
+			return "", errUnknownCapture
+		}
 	}
-	if err := exec.Command("git", "-C", dir, "config", "user.email", "t@t").Run(); err != nil {
+	runner := func(_ context.Context, argv []string) error {
+		runs = append(runs, strings.Join(argv, " "))
+		return nil
+	}
+	worker := WorkerStatus{
+		ID: remoteID, Identity: "remote", Agent: "opencode", Provider: "opencode",
+		HermesQuotaKey: "opencode", Repos: []string{repo}, Roles: []string{"build"},
+		Health: "ready", ObservedAt: time.Now().UTC(), ValidForSeconds: 120, Capacity: 1,
+		SSHHost: "worker-1.example.net", SSHUser: "jc", RemoteDir: remote,
+		Runner: runner, RunnerCapture: capture,
+	}
+	// Runners are function fields, so the input is built in Go, not JSON.
+	result, err := launchDispatch(ctx, ledger, config.Defaults(), dispatchInput{
+		Request: DispatchRequest{Repo: repo, Role: "build"},
+		Workers: []WorkerStatus{worker},
+	}, DispatchQuota{}, dispatcher, "job-remote-1", remoteID, "test-model", goal, false, nil)
+	if err != nil {
+		t.Fatalf("LaunchDispatch: %v (captures=%v runs=%v)", err, captures, runs)
+	}
+	if result.State != run.StateCompleted || result.RunID != "job-remote-1" {
+		t.Fatalf("result %+v", result)
+	}
+	// Every git/probe round trip went through the mocked ssh transport.
+	for _, want := range []string{"'rev-parse' '--show-toplevel'", "'get-url' 'origin'", "'rev-parse' '--verify'"} {
+		if !strings.Contains(strings.Join(captures, "\n"), want) {
+			t.Fatalf("capture missing %q: %v", want, captures)
+		}
+	}
+	// The build ran remotely, in the prepared worktree, through Runner.
+	wantDest := remote + "/.temper/worktrees/job-remote-1"
+	if len(runs) != 1 || !strings.Contains(runs[0], "cd '"+wantDest+"'") || !strings.Contains(runs[0], "'opencode' run --format json --auto --model 'test-model'") || !strings.Contains(runs[0], "jc@worker-1.example.net") {
+		t.Fatalf("runs %v", runs)
+	}
+	// The run row lives in the dispatcher's store under the local root.
+	st, err := store.Open(filepath.Join(dispatcher, ".temper", "temper.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command("git", "-C", dir, "config", "user.name", "t").Run(); err != nil {
-		t.Fatal(err)
+	defer st.Close()
+	got, err := st.GetRun(ctx, "job-remote-1")
+	if err != nil {
+		t.Fatalf("dispatcher store has no run: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	if got.State != run.StateCompleted || got.Workspace != wantDest || got.Agent != "opencode" || got.Goal != goal {
+		t.Fatalf("run %+v", got)
 	}
-	if err := exec.Command("git", "-C", dir, "add", ".").Run(); err != nil {
-		t.Fatal(err)
+	// And nothing was journaled at the remote path.
+	if _, err := os.Stat(filepath.Join(remote, ".temper")); err == nil {
+		t.Fatal("run journaled under remote dir")
 	}
-	if err := exec.Command("git", "-C", dir, "commit", "-qm", "init").Run(); err != nil {
-		t.Fatal(err)
-	}
-	// dispatchCheckoutRemote needs an origin; add a matching one.
-	if err := exec.Command("git", "-C", dir, "remote", "add", "origin", "https://github.com/demo/api.git").Run(); err != nil {
-		t.Fatal(err)
-	}
-	var ran []string
-	// Replace the transport after launchDispatch resolves it: the
-	// worker's Runner is read from the fixture, so set it there.
-	_ = ran
-	t.Log("fixture ready; remote launch covered by TestSSHWorkerRunUsesRunnerAndHostTag + argv tests")
 }
+
+var (
+	errNotDir         = errString("not a directory")
+	errUnknownCapture = errString("unknown capture")
+)
+
+type errString string
+
+func (e errString) Error() string { return string(e) }

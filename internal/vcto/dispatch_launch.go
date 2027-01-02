@@ -61,6 +61,9 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 	sw := SSHWorkerFor(*selected)
 	var base string
 	var err error
+	// dispatcherRoot stays the local root: the remote branch replaces
+	// root with the remote checkout, but run journaling stays local.
+	dispatcherRoot := root
 	if sw.Remote() {
 		if health, reason := probeRemoteHealth(ctx, *selected, remoteBinaryOr(selected.Agent)); health != "ready" {
 			return LaunchResult{}, fmt.Errorf("%s: %s", health, reason)
@@ -131,7 +134,7 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 			}
 			// The run is journaled in the dispatcher's own store: the
 			// remote host only executes, it does not own run history.
-			mgr, err := run.Open(cfg, root)
+			mgr, err := run.Open(cfg, dispatcherRoot)
 			if err != nil {
 				return store.Run{}, err
 			}
@@ -140,7 +143,7 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 			if err := mgr.Store.CreateRun(ctx, r); err != nil {
 				return store.Run{}, err
 			}
-			remote := SSHWorker{Host: sw.Host, User: sw.User, RemoteDir: ws, IdentityFile: sw.IdentityFile, KnownHostsFile: sw.KnownHostsFile, Runner: sw.Runner}
+			remote := SSHWorker{Host: sw.Host, User: sw.User, RemoteDir: ws, IdentityFile: sw.IdentityFile, KnownHostsFile: sw.KnownHostsFile, Runner: sw.Runner, RunnerCapture: sw.RunnerCapture}
 			if err := remote.Run(ctx, remoteBuildCommand(remote, model, goal, pool[0].Agent)); err != nil {
 				return r, err
 			}

@@ -12,12 +12,13 @@ import (
 // SSHWorker is the remote half of a WorkerStatus. An empty Host is a
 // local worker and every local path stays exactly what it was.
 type SSHWorker struct {
-	Host           string // ssh target (user@host or host)
-	User           string // overrides the user part of Host
-	RemoteDir      string // remote repo root, e.g. /home/jc/p/vala
-	IdentityFile   string // path only, never key material
-	KnownHostsFile string // pinned known_hosts; empty uses ~/.ssh/known_hosts
-	Runner         Runner // nil means sshRunner
+	Host           string        // ssh target (user@host or host)
+	User           string        // overrides the user part of Host
+	RemoteDir      string        // remote repo root, e.g. /home/jc/p/vala
+	IdentityFile   string        // path only, never key material
+	KnownHostsFile string        // pinned known_hosts; empty uses ~/.ssh/known_hosts
+	Runner         Runner        // nil means sshRunner
+	RunnerCapture  RunnerCapture // nil means sshRunnerCapture
 }
 
 // Remote reports whether this worker runs off the dispatcher host.
@@ -87,13 +88,28 @@ func (w SSHWorker) Git(ctx context.Context, args ...string) (string, error) {
 
 // Capture runs a remote command and returns trimmed stdout. It
 // bypasses Runner so probes keep their own output handling.
+// RunnerCapture is the stdout half of Runner: like Runner, it defaults
+// to ssh and tests substitute a recorder.
+type RunnerCapture func(ctx context.Context, argv []string) (string, error)
+
+func sshRunnerCapture(ctx context.Context, argv []string) (string, error) {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// Capture runs a remote command and returns trimmed stdout. It uses
+// RunnerCapture so mocked transports see probes, checkouts and
+// worktrees too.
 func (w SSHWorker) Capture(ctx context.Context, remote string) (string, error) {
 	if !w.Remote() {
 		return "", errors.New("local worker: run exec directly")
 	}
-	cmd := exec.CommandContext(ctx, w.Args()[0], append(w.Args()[1:], remoteShell(remote))...)
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
+	capture := w.RunnerCapture
+	if capture == nil {
+		capture = sshRunnerCapture
+	}
+	return capture(ctx, append(w.Args(), remoteShell(remote)))
 }
 
 func shellQuote(s string) string {
@@ -108,6 +124,8 @@ func SSHWorkerFor(w WorkerStatus) SSHWorker {
 		RemoteDir:      w.RemoteDir,
 		IdentityFile:   w.SSHIdentityFile,
 		KnownHostsFile: w.SSHKnownHostsFile,
+		Runner:         w.Runner,
+		RunnerCapture:  w.RunnerCapture,
 	}
 }
 

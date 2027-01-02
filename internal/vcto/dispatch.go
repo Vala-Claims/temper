@@ -43,6 +43,8 @@ type WorkerStatus struct {
 	RemoteDir         string        `json:"remote_dir,omitempty"`
 	SSHIdentityFile   string        `json:"ssh_identity_file,omitempty"`
 	SSHKnownHostsFile string        `json:"ssh_known_hosts_file,omitempty"`
+	Runner            Runner        `json:"-"`
+	RunnerCapture     RunnerCapture `json:"-"`
 	quotaReason       string
 }
 
