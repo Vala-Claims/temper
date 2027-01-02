@@ -15,13 +15,15 @@ type Native struct {
 	model    string
 	tools    []Tool
 	messages []provider.Message
+	secrets  []string
 }
 
-func NewNative(p provider.Provider, model, workspace string, timeout time.Duration, deny []string) *Native {
+func NewNative(p provider.Provider, model, workspace string, timeout time.Duration, pol ShellPolicy) *Native {
 	return &Native{
-		prov:  p,
-		model: model,
-		tools: NativeTools(workspace, timeout, deny),
+		secrets: pol.Secrets,
+		prov:    p,
+		model:   model,
+		tools:   NativeTools(workspace, timeout, pol),
 		messages: []provider.Message{{
 			Role: "system",
 			Content: "You are Temper's native coding agent. Use tools to make observable progress in the workspace. " +
@@ -141,12 +143,12 @@ func (n *Native) Step(ctx context.Context) StepResult {
 			args = json.RawMessage(`{}`)
 		}
 		result, files, err := t.Run(ctx, args)
-		out.Output = result
+		out.Output = RedactSecrets(result, n.secrets)
 		out.Files = files
 		out.Duration = time.Since(start)
 		if err != nil {
-			out.Err = err.Error()
-			result = err.Error() + "\n" + result
+			out.Err = RedactSecrets(err.Error(), n.secrets)
+			result = out.Err + "\n" + out.Output
 		}
 		n.messages = append(n.messages, provider.Message{Role: "tool", Name: tc.Name, ToolCallID: tc.ID, Content: result})
 		outs = append(outs, out)

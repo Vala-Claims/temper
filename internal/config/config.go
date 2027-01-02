@@ -224,11 +224,11 @@ const (
 type Reflex struct {
 	// SilenceTimeout marks an external agent stalled after this much
 	// wall time with no new poll events. Zero disables silence detection.
-	SilenceTimeout time.Duration `yaml:"silence_timeout"`
-	Mode      string          `yaml:"mode,omitempty"`
-	Detectors ReflexDetectors `yaml:"detectors"`
-	Recovery  []RecoveryStep  `yaml:"recovery"`
-	Judge     Judge           `yaml:"judge"`
+	SilenceTimeout time.Duration   `yaml:"silence_timeout"`
+	Mode           string          `yaml:"mode,omitempty"`
+	Detectors      ReflexDetectors `yaml:"detectors"`
+	Recovery       []RecoveryStep  `yaml:"recovery"`
+	Judge          Judge           `yaml:"judge"`
 	// RecoveryMaxAttempts bounds total ladder interventions per run.
 	RecoveryMaxAttempts int `yaml:"recovery_max_attempts"`
 	// RecoveryBackoffSeconds spaces consecutive interventions with
@@ -324,6 +324,17 @@ type Workspace struct {
 type Shell struct {
 	Timeout time.Duration `yaml:"timeout"`
 	Deny    []string      `yaml:"deny"`
+	// Policy decides shell commands that match neither Allow nor Deny:
+	// "allow" (default), "deny", or "ask" (gated on the run approval channel).
+	Policy string `yaml:"policy"`
+	// Allow lists command prefixes that always run, even in deny mode.
+	Allow []string `yaml:"allow"`
+	// EnvAllow lists the only environment variables a shell command sees.
+	// Empty uses the built-in safe set.
+	EnvAllow []string `yaml:"env_allow"`
+	// Secrets lists exact key values redacted from tool output and
+	// evaluator artifacts before storage.
+	Secrets []string `yaml:"secrets"`
 }
 
 type Flags struct {
@@ -374,7 +385,7 @@ func Defaults() Config {
 		},
 		Reflex: Reflex{
 			SilenceTimeout: 90 * time.Second,
-			Mode: ReflexAuto,
+			Mode:           ReflexAuto,
 			Detectors: ReflexDetectors{
 				RepeatedError:   DetectorThresh{Threshold: 3},
 				ActionCycle:     DetectorRep{Repetitions: 2},
@@ -407,7 +418,7 @@ func Defaults() Config {
 		},
 		Evaluator: Evaluator{},
 		Workspace: Workspace{Root: "."},
-		Shell:     Shell{Timeout: 60 * time.Second},
+		Shell:     Shell{Timeout: 60 * time.Second, Policy: "allow"},
 	}
 }
 

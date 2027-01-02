@@ -164,12 +164,24 @@ Keep one writer per team across hosts. Claims in separate SQLite databases canno
 
 Agent execution can run arbitrary code. Temper should treat workspace execution as hostile by default.
 
+Shipped controls:
+
+- Native agent (`temper run`, `internal/agent/tools.go`): read, write, search and
+  patch reject paths outside the workspace root, including through `..` and
+  symlinks. Shell commands follow a configurable allow/ask/deny policy
+  (`shell.policy`/`allow`/`deny`) recorded as `shell.decision` events, and
+  receive only allowlisted environment variables (`shell.env_allow`). Known
+  secret formats and configured `shell.secrets` values are redacted from tool
+  output and evaluator artifacts before storage.
+- Unattended PR workers (`internal/prsandbox`): Bubblewrap isolation on Linux
+  with a read-only bind of the worktree, private tmpfs home and no network,
+  used by `internal/vcto`. Container isolation is not yet applied to native
+  `temper run`.
+- Build adapters (Claude, Codex, Cursor): each CLI's own sandbox flag, with a
+  shared environment allowlist (`internal/agent/build_env.go`).
+
 Planned controls:
-- explicit workspace roots
-- configurable shell policy
-- environment allow/deny lists
-- secret redaction
-- optional container/sandbox execution
+- container/sandbox execution for native `temper run`
 - per-agent permissions
 - network policy hooks
 - audit events for external actions

@@ -50,6 +50,7 @@ const (
 	RecoveryOutcome    = "recovery.outcome"
 	JudgeFailed        = "judge.failed"
 	BudgetUnenforced   = "budget.unenforced"
+	ShellDecision      = "shell.decision"
 	RecoveryFailed     = "recovery.failed"
 	RecoveryDeferred   = "recovery.deferred"
 
