@@ -129,7 +129,9 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 			if err != nil {
 				return store.Run{}, err
 			}
-			mgr, err := run.Open(cfg, sw.RemoteDir)
+			// The run is journaled in the dispatcher's own store: the
+			// remote host only executes, it does not own run history.
+			mgr, err := run.Open(cfg, root)
 			if err != nil {
 				return store.Run{}, err
 			}
