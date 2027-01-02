@@ -3,10 +3,10 @@ package vcto
 import "testing"
 
 func TestSSHWorkerArgsBatchMode(t *testing.T) {
-	w := SSHWorker{Host: "worker-1.example.net", User: "jc", RemoteDir: "/home/jc/p/vala",
-		IdentityFile: "/home/jc/.ssh/id_ed25519", KnownHostsFile: "/home/jc/.ssh/known_hosts"}
+	w := SSHWorker{Host: "worker-1.example.net", User: "jc", RemoteDir: "/tmp/repo",
+		IdentityFile: "/tmp/id", KnownHostsFile: "/tmp/known_hosts"}
 	args := w.Args()
-	want := "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ConnectTimeout=10 -o UserKnownHostsFile=/home/jc/.ssh/known_hosts -o GlobalKnownHostsFile=/dev/null -i /home/jc/.ssh/id_ed25519 -o IdentitiesOnly=yes jc@worker-1.example.net"
+	want := "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ConnectTimeout=10 -o UserKnownHostsFile=/tmp/known_hosts -o GlobalKnownHostsFile=/dev/null -i /tmp/id -o IdentitiesOnly=yes jc@worker-1.example.net"
 	if got := join(args); got != want {
 		t.Fatalf("%q != %q", got, want)
 	}
