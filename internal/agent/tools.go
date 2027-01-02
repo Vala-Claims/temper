@@ -331,7 +331,7 @@ func resolveExisting(p string) (string, error) {
 }
 
 // shellDecision applies deny, then allow prefixes, then the policy:
-// "deny" blocks, "ask" records and allows, anything else allows.
+// "deny" blocks, "ask" gates on OnAsk, anything else allows.
 func shellDecision(command string, pol ShellPolicy) string {
 	for _, d := range pol.Deny {
 		if d != "" && strings.Contains(command, d) {
