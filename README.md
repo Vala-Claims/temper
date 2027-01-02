@@ -5,7 +5,15 @@
 Free to self-host for [noncommercial use](#license). For commercial work,
 see [Hosted Temper](https://temper.baby/hosted/) (coming soon).
 
-Temper supervises coding agents and models: it measures whether they are making progress, detects stalls and loops, changes strategy, and verifies outcomes. It is not another monolithic coding agent. It sits **above** them.
+Temper has two parts in one repo. **Supervision** supervises coding agents
+and models: it measures whether they are making progress, detects stalls
+and loops, changes strategy, and verifies outcomes. It is not another
+monolithic coding agent. It sits **above** them. **VCTO** is the product
+surface built on that engine: it watches GitHub and Linear, dispatches
+agents to tickets and PRs, and owns the ledger the dashboard reads. New
+user-facing behaviour belongs in VCTO; supervision changes belong in
+`internal/run`, `internal/reflex`, `internal/arbiter` and
+`internal/evaluator`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#product-decision).
 
 ```text
 Goal → Plan → Action → Observation → Progress evaluator
