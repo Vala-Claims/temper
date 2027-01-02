@@ -1,11 +1,11 @@
 # Temper
 
-**Temper is a Vala product that supervises coding agents.**
+**Temper is a Vala product: VCTO for GitHub and Linear, built on agent supervision.**
 
 Free to self-host for [noncommercial use](#license). For commercial work,
 see [Hosted Temper](https://temper.baby/hosted/) (coming soon).
 
-Temper has two parts in one repo. **Supervision** supervises coding agents
+**Supervision** supervises coding agents
 and models: it measures whether they are making progress, detects stalls
 and loops, changes strategy, and verifies outcomes. It is not another
 monolithic coding agent. It sits **above** them. **VCTO** is the product

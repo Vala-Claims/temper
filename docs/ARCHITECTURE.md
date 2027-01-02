@@ -2,8 +2,8 @@
 
 ## Product decision
 
-Two products share this repo, and VCTO is the one that ships. Agent
-supervision (`internal/run`, `internal/reflex`, `internal/arbiter`,
+VCTO is the product; supervision is one of its parts. Agent supervision
+(`internal/run`, `internal/reflex`, `internal/arbiter`,
 `internal/evaluator`) is the engine; `internal/vcto` is the product surface
 that drives it against GitHub and Linear, owns the ledger, and is what the
 dashboard and timers run. Measured at `3252184`, `internal/vcto` is about
