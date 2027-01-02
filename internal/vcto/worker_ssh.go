@@ -17,6 +17,7 @@ type SSHWorker struct {
 	RemoteDir      string // remote repo root, e.g. /home/jc/p/vala
 	IdentityFile   string // path only, never key material
 	KnownHostsFile string // pinned known_hosts; empty uses ~/.ssh/known_hosts
+	Runner         Runner // nil means sshRunner
 }
 
 // Remote reports whether this worker runs off the dispatcher host.
@@ -45,16 +46,26 @@ func (w SSHWorker) Args() []string {
 	return append(args, w.Target())
 }
 
-// Run executes one remote command, streaming the local process's
-// stdin/stdout/stderr through ssh. The dispatcher's ctx is the bound:
-// expiry kills the ssh process and the remote session with it.
+// Runner executes one remote command. The default streams through
+// ssh; tests substitute a recorder. The dispatcher's ctx is the
+// bound: expiry kills the ssh process and the remote session with it.
+type Runner func(ctx context.Context, argv []string) error
+
+func sshRunner(ctx context.Context, argv []string) error {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
 func (w SSHWorker) Run(ctx context.Context, remote string) error {
 	if !w.Remote() {
 		return errors.New("local worker: run exec directly")
 	}
-	cmd := exec.CommandContext(ctx, w.Args()[0], append(w.Args()[1:], remote)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	runner := w.Runner
+	if runner == nil {
+		runner = sshRunner
+	}
+	return runner(ctx, append(w.Args(), remote))
 }
 
 // Git runs a git argv inside RemoteDir on the remote host, quoting the
@@ -68,7 +79,8 @@ func (w SSHWorker) Git(ctx context.Context, args ...string) (string, error) {
 	return w.Capture(ctx, remote)
 }
 
-// Capture runs a remote command and returns trimmed stdout.
+// Capture runs a remote command and returns trimmed stdout. It
+// bypasses Runner so probes keep their own output handling.
 func (w SSHWorker) Capture(ctx context.Context, remote string) (string, error) {
 	if !w.Remote() {
 		return "", errors.New("local worker: run exec directly")
@@ -145,11 +157,43 @@ func remoteBinaryOr(agentName string) string {
 	return agentName
 }
 
-// remoteBuildCommand renders the adapter's non-interactive invocation
-// for the remote shell: binary, then model and goal, quoted. The
-// adapter resolves on the remote host; the dispatcher never assumes
-// its local binary layout.
+// remoteBuildCommand renders an adapter's Execute argv for the remote
+// shell, exactly as the local build would run it: binary, flags, then
+// the goal. Codex reads the goal on stdin, so it is piped.
 func remoteBuildCommand(w SSHWorker, model, goal, agentName string) string {
 	bin, _ := remoteBinary(agentName)
-	return fmt.Sprintf("cd %s && %s --model %s %s", shellQuote(w.RemoteDir), shellQuote(bin), shellQuote(model), shellQuote(goal))
+	q := shellQuote
+	switch agentName {
+	case "claude-code":
+		return fmt.Sprintf("cd %s && %s --print --output-format json --safe-mode --permission-mode acceptEdits --settings %s --strict-mcp-config --mcp-config %s --tools Bash,Read,Edit,Write,Glob,Grep --model %s -- %s",
+			q(w.RemoteDir), q(bin), q(`{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false}}`), q(`{"mcpServers":{}}`), q(model), q(goal))
+	case "codex":
+		return fmt.Sprintf("cd %s && printf %%s %s | %s exec --ignore-user-config --json --sandbox workspace-write --model %s -c %s -c %s -c %s -c %s -c %s -- -",
+			q(w.RemoteDir), q(goal), q(bin), q(model), q(`model_provider="openai"`), q(`forced_login_method="chatgpt"`), q(`approval_policy="never"`), q("sandbox_workspace_write.network_access=false"), q("features.codex_hooks=false"))
+	case "cursor":
+		return fmt.Sprintf("cd %s && %s --print --output-format json --sandbox enabled --workspace %s --model %s -- %s", q(w.RemoteDir), q(bin), q(w.RemoteDir), q(model), q(goal))
+	case "muse":
+		return fmt.Sprintf("cd %s && %s exec --provider meta --model %s --workspace %s --worktree=off --json --approval-mode on-request --sandbox-network restricted --disable-web-tools --disable-reminders --disable-request-user-input --no-foreign-personal-context --max-model-steps 24 -- %s", q(w.RemoteDir), q(bin), q(model), q(w.RemoteDir), q(goal))
+	case "opencode":
+		return fmt.Sprintf("cd %s && %s run --format json --auto --model %s %s", q(w.RemoteDir), q(bin), q(model), q(goal))
+	case "omp":
+		return fmt.Sprintf("cd %s && %s --print --mode json --model %s --cwd %s %s", q(w.RemoteDir), q(bin), q(model), q(w.RemoteDir), q(goal))
+	}
+	return fmt.Sprintf("cd %s && %s --model %s %s", q(w.RemoteDir), q(bin), q(model), q(goal))
+}
+
+// prepareRemoteWorktree mirrors workspace.PrepareBranch: an isolated
+// worktree on a fresh temper/<id> branch, created remotely.
+func prepareRemoteWorktree(ctx context.Context, w SSHWorker, runID, base string) (string, error) {
+	dest := w.RemoteDir + "/.temper/worktrees/" + runID
+	if _, err := w.Capture(ctx, "test -d "+shellQuote(dest)); err == nil {
+		return dest, nil
+	}
+	branch := "temper/" + runID
+	if _, err := w.Git(ctx, "worktree", "add", "-b", branch, dest, base); err != nil {
+		if _, err2 := w.Git(ctx, "worktree", "add", dest, base); err2 != nil {
+			return "", fmt.Errorf("remote worktree: %v / %v", err, err2)
+		}
+	}
+	return dest, nil
 }

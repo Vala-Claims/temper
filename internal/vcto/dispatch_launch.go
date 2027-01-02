@@ -103,10 +103,12 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 	if reason, blocked := PauseBlocksDispatch(pauses, input.Request.Repo, worker, time.Now()); blocked {
 		return LaunchResult{}, fmt.Errorf("launch refused: %s", reason)
 	}
-	if sessions, probeErr := ProbeExternalSessions(ctx, root); probeErr != nil {
-		return LaunchResult{}, fmt.Errorf("probe external sessions: %w", probeErr)
-	} else {
-		input.Workers = ApplyOccupancy(input.Workers, input.Request.Repo, root, sessions)
+	if !sw.Remote() {
+		if sessions, probeErr := ProbeExternalSessions(ctx, root); probeErr != nil {
+			return LaunchResult{}, fmt.Errorf("probe external sessions: %w", probeErr)
+		} else {
+			input.Workers = ApplyOccupancy(input.Workers, input.Request.Repo, root, sessions)
+		}
 	}
 	pool, err := launchPool(input, quota, worker, time.Now())
 	if err != nil {
@@ -114,6 +116,24 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 	}
 	if err := checkSparkModel(pool[0], model); err != nil {
 		return LaunchResult{}, err
+	}
+	if sw.Remote() {
+		if pr != nil {
+			return LaunchResult{}, fmt.Errorf("PR jobs do not run on remote workers yet: %s", sw.HostTag())
+		}
+		if pool[0].Agent == "native" {
+			return LaunchResult{}, fmt.Errorf("remote workers require a foreground build adapter, not native")
+		}
+		return launchReserved(ctx, ledger, cfg, input.Request, pool, job, worker, time.Now(), func(ctx context.Context) (store.Run, error) {
+			ws, err := prepareRemoteWorktree(ctx, sw, job, base)
+			if err != nil {
+				return store.Run{}, err
+			}
+			if err := sw.Run(ctx, remoteBuildCommand(SSHWorker{Host: sw.Host, User: sw.User, RemoteDir: ws, IdentityFile: sw.IdentityFile, KnownHostsFile: sw.KnownHostsFile}, model, goal, pool[0].Agent)); err != nil {
+				return store.Run{}, err
+			}
+			return store.Run{ID: job, Goal: goal, State: run.StateCompleted, Agent: pool[0].Agent, Provider: pool[0].Provider, Model: model, Workspace: ws, CreatedAt: time.Now().UTC()}, nil
+		})
 	}
 	if pr != nil {
 		if decision, err := SelectWorkerGated(cfg, input.Request, pool, time.Now(), pauses); err != nil || decision.Selected == nil {
@@ -129,17 +149,6 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 				action = pr.dispatchAction
 			}
 			return executeForegroundBuild(ctx, cfg, root, base, model, goal, pool[0], execute, pr.identity, action)
-		})
-	}
-	if sw.Remote() {
-		if pool[0].Agent == "native" {
-			return LaunchResult{}, fmt.Errorf("remote workers require a foreground build adapter, not native")
-		}
-		return launchReserved(ctx, ledger, cfg, input.Request, pool, job, worker, time.Now(), func(ctx context.Context) (store.Run, error) {
-			if err := sw.Run(ctx, remoteBuildCommand(sw, model, goal, pool[0].Agent)); err != nil {
-				return store.Run{}, err
-			}
-			return store.Run{ID: job, Goal: goal, State: run.StateCompleted, Agent: pool[0].Agent, Provider: pool[0].Provider, Model: model, Workspace: sw.RemoteDir, CreatedAt: time.Now().UTC()}, nil
 		})
 	}
 	if pool[0].Agent != "native" {

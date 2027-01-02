@@ -73,7 +73,7 @@ func TestSSHWorkerHostTag(t *testing.T) {
 
 func TestRemoteBuildCommandQuoting(t *testing.T) {
 	w := SSHWorker{RemoteDir: "/tmp/repo"}
-	if got, want := remoteBuildCommand(w, "m1", "fix 'it'", "opencode"), `cd '/tmp/repo' && 'opencode' --model 'm1' 'fix '\''it'\'''`; got != want {
+	if got, want := remoteBuildCommand(w, "m1", "fix 'it'", "opencode"), `cd '/tmp/repo' && 'opencode' run --format json --auto --model 'm1' 'fix '\''it'\'''`; got != want {
 		t.Fatalf("%q != %q", got, want)
 	}
 }
@@ -84,5 +84,20 @@ func TestLaunchDispatchSelectsWorker(t *testing.T) {
 	_, err := LaunchDispatch(context.Background(), nil, config.Defaults(), strings.NewReader("{}"), DispatchQuota{}, "", "j1", "ghost", "m1", "goal", false)
 	if err == nil {
 		t.Fatal("unknown worker launched")
+	}
+}
+
+func TestSSHWorkerRunUsesRunnerAndHostTag(t *testing.T) {
+	var got []string
+	w := SSHWorker{Host: "worker-1", User: "user", RemoteDir: "/tmp/repo",
+		Runner: func(_ context.Context, argv []string) error { got = argv; return nil }}
+	if err := w.Run(context.Background(), "true"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 || got[0] != "ssh" || got[len(got)-1] != "true" || got[len(got)-2] != "user@worker-1" {
+		t.Fatalf("argv %v", got)
+	}
+	if tag := w.HostTag(); tag != "host=user@worker-1" {
+		t.Fatalf("%q", tag)
 	}
 }
