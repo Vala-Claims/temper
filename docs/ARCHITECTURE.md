@@ -1,5 +1,33 @@
 # Architecture
 
+## Product decision
+
+VCTO is the product; supervision is one of its parts. Agent supervision
+(`internal/run`, `internal/reflex`, `internal/arbiter`,
+`internal/evaluator`) is the engine; `internal/vcto` is the product surface
+that drives it against GitHub and Linear, owns the ledger, and is what the
+dashboard and timers run. Measured at `3252184`, `internal/vcto` is about
+44k LOC (14.5k in tests) against about 8k for the supervision packages, and
+only `internal/cli` and `internal/tui` import `vcto`. Supervision work is
+engine work; VCTO work is product work, and new user-facing behaviour
+belongs in `vcto` unless it changes how an agent is supervised.
+
+### Allowed dependencies
+
+- `internal/vcto` may import `internal/run`, `internal/arbiter`,
+  `internal/agent`, `internal/provider`, `internal/prsandbox`,
+  `internal/config`, `internal/store` and `internal/workspace`.
+- `internal/run` may import `internal/reflex`, `internal/arbiter`,
+  `internal/evaluator` and `internal/agent`. `internal/reflex`,
+  `internal/arbiter` and `internal/evaluator` import none of `run`, `vcto`
+  or each other.
+- Nothing in `internal/run`, `internal/reflex`, `internal/arbiter` or
+  `internal/evaluator` imports `internal/vcto`. Only `internal/cli` and
+  `internal/tui` do.
+
+A future split into separate repos must preserve these arrows; file the
+split separately (see VAL-6101).
+
 ## Design goals
 
 1. Supervise any coding agent without requiring it to be rewritten for Temper.
