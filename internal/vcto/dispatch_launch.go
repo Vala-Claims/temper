@@ -310,3 +310,37 @@ func dispatchCheckout(ctx context.Context, root, repo string) (string, string, e
 	}
 	return root, base, nil
 }
+
+// dispatchCheckoutRemote verifies a remote checkout with the same
+// checks as dispatchCheckout, through SSHWorker.Git. It returns the
+// remote root and base commit; local dispatchCheckout is untouched.
+func dispatchCheckoutRemote(ctx context.Context, w SSHWorker, repo string) (string, string, error) {
+	if !w.Remote() {
+		return "", "", fmt.Errorf("remote checkout requires ssh_host")
+	}
+	if _, err := Enroll([]string{repo}, []string{"dispatch"}); err != nil {
+		return "", "", err
+	}
+	top, err := w.Git(ctx, "rev-parse", "--show-toplevel")
+	if err != nil || top != w.RemoteDir {
+		return "", "", fmt.Errorf("remote checkout must be the root of a Git repository")
+	}
+	remote, err := w.Git(ctx, "remote", "get-url", "origin")
+	if err != nil {
+		return "", "", fmt.Errorf("remote checkout must have a GitHub origin")
+	}
+	matched := false
+	for _, prefix := range []string{"git@github.com:", "ssh://git@github.com/", "https://github.com/"} {
+		if path, ok := strings.CutPrefix(remote, prefix); ok && strings.EqualFold(strings.TrimSuffix(path, ".git"), repo) {
+			matched = true
+		}
+	}
+	if !matched {
+		return "", "", fmt.Errorf("remote checkout origin does not match the enrolled GitHub repository")
+	}
+	base, err := w.Git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil || !gitHubHead.MatchString(base) {
+		return "", "", fmt.Errorf("remote checkout has no valid HEAD commit")
+	}
+	return w.RemoteDir, base, nil
+}

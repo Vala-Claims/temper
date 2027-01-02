@@ -23,22 +23,27 @@ type DispatchRequest struct {
 
 // WorkerStatus is an operator-supplied snapshot of a worker and its quota windows.
 type WorkerStatus struct {
-	ID              string        `json:"id"`
-	Identity        string        `json:"identity"`
-	Agent           string        `json:"agent"`
-	Provider        string        `json:"provider"`
-	Repos           []string      `json:"repos"`
-	Roles           []string      `json:"roles"`
-	Health          string        `json:"health"`
-	HealthReason    string        `json:"health_reason,omitempty"`
-	ObservedAt      time.Time     `json:"observed_at"`
-	ValidForSeconds int           `json:"valid_for_seconds"`
-	Capacity        int           `json:"capacity"`
-	Active          int           `json:"active"`
-	PauseUntil      time.Time     `json:"pause_until,omitempty"`
-	Quotas          []QuotaWindow `json:"quotas"`
-	HermesQuotaKey  string        `json:"hermes_quota_key,omitempty"`
-	quotaReason     string
+	ID                string        `json:"id"`
+	Identity          string        `json:"identity"`
+	Agent             string        `json:"agent"`
+	Provider          string        `json:"provider"`
+	Repos             []string      `json:"repos"`
+	Roles             []string      `json:"roles"`
+	Health            string        `json:"health"`
+	HealthReason      string        `json:"health_reason,omitempty"`
+	ObservedAt        time.Time     `json:"observed_at"`
+	ValidForSeconds   int           `json:"valid_for_seconds"`
+	Capacity          int           `json:"capacity"`
+	Active            int           `json:"active"`
+	PauseUntil        time.Time     `json:"pause_until,omitempty"`
+	Quotas            []QuotaWindow `json:"quotas"`
+	HermesQuotaKey    string        `json:"hermes_quota_key,omitempty"`
+	SSHHost           string        `json:"ssh_host,omitempty"`
+	SSHUser           string        `json:"ssh_user,omitempty"`
+	RemoteDir         string        `json:"remote_dir,omitempty"`
+	SSHIdentityFile   string        `json:"ssh_identity_file,omitempty"`
+	SSHKnownHostsFile string        `json:"ssh_known_hosts_file,omitempty"`
+	quotaReason       string
 }
 
 // QuotaWindow describes a provider allowance as observed, never inferred.
