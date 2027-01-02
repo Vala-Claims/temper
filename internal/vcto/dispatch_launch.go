@@ -112,6 +112,10 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 		} else {
 			input.Workers = ApplyOccupancy(input.Workers, input.Request.Repo, root, sessions)
 		}
+	} else if workers, probeErr := RemoteOccupancy(ctx, input.Workers); probeErr != nil {
+		return LaunchResult{}, probeErr
+	} else {
+		input.Workers = workers
 	}
 	pool, err := launchPool(input, quota, worker, time.Now())
 	if err != nil {
