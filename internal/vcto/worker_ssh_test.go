@@ -132,7 +132,7 @@ func TestSSHWorkerRunWrapsPATH(t *testing.T) {
 	if err := w.Run(context.Background(), "go version"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(got, "export PATH=$HOME/.local/bin:/usr/local/go/bin:$PATH; go version") {
+	if !strings.HasPrefix(got, "export PATH=$HOME/.local/bin:$HOME/.nvm/versions/node/v26.15.1/bin:/usr/local/go/bin:$PATH; go version") {
 		t.Fatalf("%q", got)
 	}
 }

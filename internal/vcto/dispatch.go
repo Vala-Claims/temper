@@ -133,6 +133,11 @@ func readDispatchPreview(r io.Reader, cfg config.Config, now time.Time, quota *D
 			return DispatchDecision{}, fmt.Errorf("probe external sessions: %w", probeErr)
 		}
 		workers = ApplyOccupancy(workers, input.Request.Repo, occ.Checkout, sessions)
+		remote, probeErr := RemoteOccupancy(context.Background(), workers)
+		if probeErr != nil {
+			return DispatchDecision{}, probeErr
+		}
+		workers = remote
 	}
 	decision, err := SelectWorkerGated(cfg, input.Request, workers, now, pauses)
 	if err != nil {

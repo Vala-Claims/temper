@@ -27,6 +27,8 @@ type ExternalSession struct {
 	Preview    string    `json:"preview,omitempty"`
 	ObservedAt time.Time `json:"observed_at"`
 	Scoped     bool      `json:"scoped"`
+	Host       string    `json:"host,omitempty"`  // ssh host when probed remotely; "" is this machine
+	State      string    `json:"state,omitempty"` // orca state: working, blocked or waiting
 }
 
 // OccupancyReport is the JSON shape for `temper vcto workers probe`.
@@ -89,9 +91,9 @@ func ApplyOccupancy(workers []WorkerStatus, repo, checkout string, sessions []Ex
 		if !workerEnrolledForRepo(out[i], repo) {
 			continue
 		}
-		key := agent.Normalize(out[i].Agent)
+		key := agent.TypeOf(out[i].Agent)
 		if key == "" {
-			key = strings.ToLower(strings.TrimSpace(out[i].Agent))
+			key = agent.Normalize(out[i].Agent)
 		}
 		if n, ok := perAgent[key]; ok && n > out[i].Active {
 			out[i].Active = n
@@ -100,6 +102,29 @@ func ApplyOccupancy(workers []WorkerStatus, repo, checkout string, sessions []Ex
 	return out
 }
 
+// ApplyRemoteOccupancy raises Active on every worker on host by the
+// number of occupying orca agents on that host, so one machine's
+// capacity is shared across all its agent rows. A worker on another
+// host is untouched.
+func ApplyRemoteOccupancy(workers []WorkerStatus, host string, sessions []ExternalSession) []WorkerStatus {
+	n := 0
+	for _, s := range sessions {
+		if s.Host == host && OrcaAgentStates[s.State] {
+			n++
+		}
+	}
+	if n == 0 {
+		return workers
+	}
+	out := append([]WorkerStatus(nil), workers...)
+	for i := range out {
+		if out[i].SSHHost != host {
+			continue
+		}
+		out[i].Active += n
+	}
+	return out
+}
 func scopedCountsByAgent(sessions []ExternalSession, checkout string) map[string]int {
 	counts := map[string]int{}
 	for _, s := range sessions {
@@ -109,9 +134,9 @@ func scopedCountsByAgent(sessions []ExternalSession, checkout string) map[string
 		if !s.Scoped {
 			continue
 		}
-		key := agent.Normalize(s.Agent)
+		key := agent.TypeOf(s.Agent)
 		if key == "" {
-			key = strings.ToLower(strings.TrimSpace(s.Agent))
+			key = agent.Normalize(s.Agent)
 		}
 		counts[key]++
 	}

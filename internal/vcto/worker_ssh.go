@@ -55,7 +55,9 @@ type Runner func(ctx context.Context, argv []string) error
 // remoteShell wraps a remote command with the PATH agent hosts
 // actually install into, since non-login ssh sessions skip it.
 func remoteShell(remote string) string {
-	return "export PATH=$HOME/.local/bin:/usr/local/go/bin:$PATH; " + remote
+	// Prefer the nvm node (and the toolchain it carries) over the older
+	// system node, and the pinned /usr/local/go over any PATH go.
+	return "export PATH=$HOME/.local/bin:$HOME/.nvm/versions/node/v26.15.1/bin:/usr/local/go/bin:$PATH; " + remote
 }
 
 func sshRunner(ctx context.Context, argv []string) error {

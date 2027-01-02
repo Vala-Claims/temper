@@ -577,7 +577,11 @@ func loadPRPool(ctx context.Context, o PRDispatchOptions, ledger *Ledger, claims
 		return nil, err
 	}
 	p := &prPool{workers: in.Workers, quota: quota, pauses: pauses}
-	for _, w := range ApplyOccupancy(slices.Clone(in.Workers), o.Repo, root, sessions) {
+	occupied, occErr := RemoteOccupancy(ctx, ApplyOccupancy(slices.Clone(in.Workers), o.Repo, root, sessions))
+	if occErr != nil {
+		return nil, occErr
+	}
+	for _, w := range occupied {
 		model := o.Policy.Models[w.ID]
 		if len(o.Policy.Models) > 0 && model == "" {
 			continue
