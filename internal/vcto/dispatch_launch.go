@@ -48,11 +48,31 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 	if input.Request.Role == "acceptance" && strings.TrimSpace(input.Request.Builder) == "" {
 		return LaunchResult{}, fmt.Errorf("acceptance launches require the builder identity so the acceptance runner is independent of the build worker")
 	}
-	root, base, err := dispatchCheckout(ctx, root, input.Request.Repo)
+	var selected *WorkerStatus
+	for i := range input.Workers {
+		if input.Workers[i].ID == worker {
+			selected = &input.Workers[i]
+			break
+		}
+	}
+	if selected == nil {
+		return LaunchResult{}, fmt.Errorf("unknown worker %q", worker)
+	}
+	sw := SSHWorkerFor(*selected)
+	var base string
+	var err error
+	if sw.Remote() {
+		if health, reason := probeRemoteHealth(ctx, *selected, remoteBinaryOr(selected.Agent)); health != "ready" {
+			return LaunchResult{}, fmt.Errorf("%s: %s", health, reason)
+		}
+		root, base, err = dispatchCheckoutRemote(ctx, sw, input.Request.Repo)
+	} else {
+		root, base, err = dispatchCheckout(ctx, root, input.Request.Repo)
+	}
 	if err != nil {
 		return LaunchResult{}, err
 	}
-	if pr != nil {
+	if pr != nil && !sw.Remote() {
 		pinnedHead := pr.job.Head
 		if !gitHubHead.MatchString(pinnedHead) {
 			return LaunchResult{}, fmt.Errorf("invalid pinned head")
@@ -109,6 +129,17 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 				action = pr.dispatchAction
 			}
 			return executeForegroundBuild(ctx, cfg, root, base, model, goal, pool[0], execute, pr.identity, action)
+		})
+	}
+	if sw.Remote() {
+		if pool[0].Agent == "native" {
+			return LaunchResult{}, fmt.Errorf("remote workers require a foreground build adapter, not native")
+		}
+		return launchReserved(ctx, ledger, cfg, input.Request, pool, job, worker, time.Now(), func(ctx context.Context) (store.Run, error) {
+			if err := sw.Run(ctx, remoteBuildCommand(sw, model, goal, pool[0].Agent)); err != nil {
+				return store.Run{}, err
+			}
+			return store.Run{ID: job, Goal: goal, State: run.StateCompleted, Agent: pool[0].Agent, Provider: pool[0].Provider, Model: model, Workspace: sw.RemoteDir, CreatedAt: time.Now().UTC()}, nil
 		})
 	}
 	if pool[0].Agent != "native" {

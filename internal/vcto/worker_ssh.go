@@ -136,3 +136,20 @@ func (w SSHWorker) HostTag() string {
 	}
 	return "host=" + w.Target()
 }
+
+// remoteBinaryOr is remoteBinary with a safe fallback for probe naming.
+func remoteBinaryOr(agentName string) string {
+	if b, ok := remoteBinary(agentName); ok {
+		return b
+	}
+	return agentName
+}
+
+// remoteBuildCommand renders the adapter's non-interactive invocation
+// for the remote shell: binary, then model and goal, quoted. The
+// adapter resolves on the remote host; the dispatcher never assumes
+// its local binary layout.
+func remoteBuildCommand(w SSHWorker, model, goal, agentName string) string {
+	bin, _ := remoteBinary(agentName)
+	return fmt.Sprintf("cd %s && %s --model %s %s", shellQuote(w.RemoteDir), shellQuote(bin), shellQuote(model), shellQuote(goal))
+}
