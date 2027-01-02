@@ -145,14 +145,10 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 			}
 			remote := SSHWorker{Host: sw.Host, User: sw.User, RemoteDir: ws, IdentityFile: sw.IdentityFile, KnownHostsFile: sw.KnownHostsFile, Runner: sw.Runner, RunnerCapture: sw.RunnerCapture}
 			if err := remote.Run(ctx, remoteBuildCommand(remote, model, goal, pool[0].Agent)); err != nil {
-				// A failed remote run is terminal: leave it failed so
-				// the reservation can be released, not held unverified.
 				r.State = run.StateFailed
-				if uerr := mgr.Store.UpdateRun(context.WithoutCancel(ctx), r); uerr != nil {
-					// Journal update failed too: outcome is unverified,
-					// keep the executing row and the reservation.
-					r.State = run.StateExecuting
-				}
+				check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				_ = mgr.Store.UpdateRun(check, r)
 				return r, err
 			}
 			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

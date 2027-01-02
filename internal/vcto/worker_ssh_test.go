@@ -233,6 +233,80 @@ func TestRemoteLaunchJournalsOnDispatcher(t *testing.T) {
 	}
 }
 
+// TestRemoteLaunchRunnerErrorJournalsFailed drives launchDispatch with a
+// Runner that fails: the run row must land as failed (not executing)
+// in the dispatcher's store and the ledger reservation must finish.
+func TestRemoteLaunchRunnerErrorJournalsFailed(t *testing.T) {
+	const (
+		head     = "0123456789abcdef0123456789abcdef01234567"
+		repo     = "demo/api"
+		remote   = "/home/jc/p/api"
+		remoteID = "remote-worker"
+	)
+	ctx := t.Context()
+	dispatcher := t.TempDir()
+	ledger, err := OpenLedger(ctx, filepath.Join(t.TempDir(), "vcto.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ledger.Close() })
+	capture := func(_ context.Context, argv []string) (string, error) {
+		switch cmd := argv[len(argv)-1]; {
+		case strings.Contains(cmd, "show-toplevel"):
+			return remote, nil
+		case strings.Contains(cmd, "get-url"):
+			return "https://github.com/" + repo + ".git", nil
+		case strings.Contains(cmd, "--verify"):
+			return head, nil
+		case strings.Contains(cmd, "test -d"):
+			return "", errNotDir
+		case strings.Contains(cmd, "'worktree'") && strings.Contains(cmd, "'add'"):
+			return "", nil
+		case strings.Contains(cmd, "command -v"), strings.HasSuffix(cmd, "; true"):
+			return "", nil
+		default:
+			return "", errUnknownCapture
+		}
+	}
+	runner := func(_ context.Context, _ []string) error { return errString("remote exit 1") }
+	worker := WorkerStatus{
+		ID: remoteID, Identity: "remote", Agent: "opencode", Provider: "opencode",
+		HermesQuotaKey: "opencode", Repos: []string{repo}, Roles: []string{"build"},
+		Health: "ready", ObservedAt: time.Now().UTC(), ValidForSeconds: 120, Capacity: 1,
+		SSHHost: "worker-1.example.net", SSHUser: "jc", RemoteDir: remote,
+		Runner: runner, RunnerCapture: capture,
+	}
+	result, err := launchDispatch(ctx, ledger, config.Defaults(), dispatchInput{
+		Request: DispatchRequest{Repo: repo, Role: "build"},
+		Workers: []WorkerStatus{worker},
+	}, DispatchQuota{}, dispatcher, "job-remote-fail", remoteID, "test-model", "fix it", false, nil)
+	if err == nil {
+		t.Fatal("failing Runner launched successfully")
+	}
+	if result.State != run.StateFailed || result.RunID != "job-remote-fail" {
+		t.Fatalf("result %+v", result)
+	}
+	st, err := store.Open(filepath.Join(dispatcher, ".temper", "temper.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	got, err := st.GetRun(ctx, "job-remote-fail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != run.StateFailed {
+		t.Fatalf("journaled state %q, want failed", got.State)
+	}
+	var outcome string
+	if err := ledger.db.QueryRowContext(ctx, `SELECT outcome FROM action_journal WHERE scope=? AND action_key=? AND owner=?`, dispatchJournalScope, dispatchJobKey(DispatchRequest{Repo: repo, Role: "build"}, "job-remote-fail"), remoteID).Scan(&outcome); err != nil {
+		t.Fatal(err)
+	}
+	if outcome != "failed:job-remote-fail" {
+		t.Fatalf("ledger outcome %q, want failed:job-remote-fail", outcome)
+	}
+}
+
 var (
 	errNotDir         = errString("not a directory")
 	errUnknownCapture = errString("unknown capture")
