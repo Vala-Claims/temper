@@ -129,10 +129,26 @@ func launchDispatch(ctx context.Context, ledger *Ledger, cfg config.Config, inpu
 			if err != nil {
 				return store.Run{}, err
 			}
-			if err := sw.Run(ctx, remoteBuildCommand(SSHWorker{Host: sw.Host, User: sw.User, RemoteDir: ws, IdentityFile: sw.IdentityFile, KnownHostsFile: sw.KnownHostsFile}, model, goal, pool[0].Agent)); err != nil {
+			mgr, err := run.Open(cfg, sw.RemoteDir)
+			if err != nil {
 				return store.Run{}, err
 			}
-			return store.Run{ID: job, Goal: goal, State: run.StateCompleted, Agent: pool[0].Agent, Provider: pool[0].Provider, Model: model, Workspace: ws, CreatedAt: time.Now().UTC()}, nil
+			defer mgr.Close()
+			r := store.Run{ID: job, Goal: goal, State: run.StateExecuting, Agent: pool[0].Agent, Provider: pool[0].Provider, Model: model, Workspace: ws, CreatedAt: time.Now().UTC()}
+			if err := mgr.Store.CreateRun(ctx, r); err != nil {
+				return store.Run{}, err
+			}
+			remote := SSHWorker{Host: sw.Host, User: sw.User, RemoteDir: ws, IdentityFile: sw.IdentityFile, KnownHostsFile: sw.KnownHostsFile, Runner: sw.Runner}
+			if err := remote.Run(ctx, remoteBuildCommand(remote, model, goal, pool[0].Agent)); err != nil {
+				return r, err
+			}
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			r.State = run.StateCompleted
+			if err := mgr.Store.UpdateRun(check, r); err != nil {
+				return store.Run{ID: job}, err
+			}
+			return mgr.Store.GetRun(check, job)
 		})
 	}
 	if pr != nil {

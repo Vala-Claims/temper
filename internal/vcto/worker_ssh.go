@@ -51,6 +51,12 @@ func (w SSHWorker) Args() []string {
 // bound: expiry kills the ssh process and the remote session with it.
 type Runner func(ctx context.Context, argv []string) error
 
+// remoteShell wraps a remote command with the PATH agent hosts
+// actually install into, since non-login ssh sessions skip it.
+func remoteShell(remote string) string {
+	return "export PATH=$HOME/.local/bin:/usr/local/go/bin:$PATH; " + remote
+}
+
 func sshRunner(ctx context.Context, argv []string) error {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -65,7 +71,7 @@ func (w SSHWorker) Run(ctx context.Context, remote string) error {
 	if runner == nil {
 		runner = sshRunner
 	}
-	return runner(ctx, append(w.Args(), remote))
+	return runner(ctx, append(w.Args(), remoteShell(remote)))
 }
 
 // Git runs a git argv inside RemoteDir on the remote host, quoting the
@@ -85,7 +91,7 @@ func (w SSHWorker) Capture(ctx context.Context, remote string) (string, error) {
 	if !w.Remote() {
 		return "", errors.New("local worker: run exec directly")
 	}
-	cmd := exec.CommandContext(ctx, w.Args()[0], append(w.Args()[1:], remote)...)
+	cmd := exec.CommandContext(ctx, w.Args()[0], append(w.Args()[1:], remoteShell(remote))...)
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }

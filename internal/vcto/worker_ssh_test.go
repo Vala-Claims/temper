@@ -94,10 +94,40 @@ func TestSSHWorkerRunUsesRunnerAndHostTag(t *testing.T) {
 	if err := w.Run(context.Background(), "true"); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) == 0 || got[0] != "ssh" || got[len(got)-1] != "true" || got[len(got)-2] != "user@worker-1" {
+	if len(got) == 0 || got[0] != "ssh" || !strings.HasSuffix(got[len(got)-1], "; true") || got[len(got)-2] != "user@worker-1" {
 		t.Fatalf("argv %v", got)
 	}
 	if tag := w.HostTag(); tag != "host=user@worker-1" {
 		t.Fatalf("%q", tag)
+	}
+}
+
+func TestRemoteBuildCommandsClaudeCodex(t *testing.T) {
+	w := SSHWorker{RemoteDir: "/tmp/repo"}
+	claude := remoteBuildCommand(w, "m1", "fix it", "claude-code")
+	for _, want := range []string{"--print", "--permission-mode acceptEdits", "--model 'm1'", "-- 'fix it'", "cd '/tmp/repo'"} {
+		if !strings.Contains(claude, want) {
+			t.Fatalf("claude argv missing %q: %s", want, claude)
+		}
+	}
+	codex := remoteBuildCommand(w, "m1", "fix it", "codex")
+	for _, want := range []string{"exec", "--sandbox workspace-write", `forced_login_method="chatgpt"`, "printf %s 'fix it' | 'codex'"} {
+		if !strings.Contains(codex, want) {
+			t.Fatalf("codex argv missing %q: %s", want, codex)
+		}
+	}
+}
+
+func TestSSHWorkerRunWrapsPATH(t *testing.T) {
+	var got string
+	w := SSHWorker{Host: "worker-1", RemoteDir: "/tmp/repo", Runner: func(_ context.Context, argv []string) error {
+		got = argv[len(argv)-1]
+		return nil
+	}}
+	if err := w.Run(context.Background(), "go version"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got, "export PATH=$HOME/.local/bin:/usr/local/go/bin:$PATH; go version") {
+		t.Fatalf("%q", got)
 	}
 }
